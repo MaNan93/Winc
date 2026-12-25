@@ -105,6 +105,8 @@ pub struct Shared {
     pub ignore_case: bool,
     /// 忽略大小写时，模式中有大写字母是否改为区分大小写。
     pub smart_case: bool,
+    /// 块选区中用 i 和 Insert 开始逐行插入，替代 i 文本对象前缀。
+    pub block_insert_aliases: bool,
     /// 上一次行内查找。
     last_find: Option<Find>,
     /// 上一次修改。
@@ -372,6 +374,17 @@ impl Vim {
         if self.mode == Mode::Insert {
             return self.insert_key(shared, host, key);
         }
+        // 块选区中，独立的 i 和 Insert 与 I 一样在每行左边界插入。
+        // 等待参数时保留原键，例如 ri 仍用字母 i 替换选区。
+        let key = if shared.block_insert_aliases
+            && self.visual_kind() == Some(VisualKind::Block)
+            && self.parser.pending().is_empty()
+            && (key == Key::char('i') || key == Key::named(Named::Insert))
+        {
+            Key::char('I')
+        } else {
+            key
+        };
         let handled = match self.parser.feed(self.mode, key) {
             Outcome::Pending => return true,
             Outcome::Command(command) => {

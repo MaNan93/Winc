@@ -54,6 +54,7 @@ fn isolated_shared() -> Shared {
     let mut local = Shared::default();
     local.ignore_case = current.ignore_case;
     local.smart_case = current.smart_case;
+    local.block_insert_aliases = current.block_insert_aliases;
     local.options = current.options;
     local
 }
@@ -272,6 +273,7 @@ impl App {
             };
             shared.ignore_case = self.config.vim_ignore_case == Some(true);
             shared.smart_case = self.config.vim_smart_case == Some(true);
+            shared.block_insert_aliases = true;
             shared.set_mappings(self.vim_mappings());
         }
         self.refresh_vim_key_rows();

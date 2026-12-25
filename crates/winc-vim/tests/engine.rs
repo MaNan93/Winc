@@ -259,3 +259,36 @@ fn pasting_a_block_over_a_block_undoes_in_one_step() {
     s.keys("<C-r>");
     assert_eq!(s.text(), "abcfgh\nij\nklpqrst");
 }
+
+#[test]
+fn visual_block_edit_keys_apply_to_each_row() {
+    let original = "abcd\nefgh\nijkl";
+    for (key, expected) in [
+        ("i", "aXYbcd\neXYfgh\niXYjkl"),
+        ("<Insert>", "aXYbcd\neXYfgh\niXYjkl"),
+        ("I", "aXYbcd\neXYfgh\niXYjkl"),
+        ("A", "abcXYd\nefgXYh\nijkXYl"),
+        ("c", "aXYd\neXYh\niXYl"),
+    ] {
+        let mut s = Session::new(original);
+        s.shared.block_insert_aliases = true;
+        s.keys("l<C-v>jjl").keys(key);
+        assert_eq!(s.vim.mode(), Mode::Insert, "{key}");
+        s.keys("XY<Esc>");
+        assert_eq!(s.text(), expected, "{key}");
+        s.keys("u");
+        assert_eq!(s.text(), original, "{key}");
+    }
+}
+
+#[test]
+fn block_insert_alias_keeps_literal_arguments_and_other_visual_objects() {
+    let mut s = Session::new("abc def\nghi jkl");
+    s.shared.block_insert_aliases = true;
+    s.keys("<C-v>jlri");
+    assert_eq!(s.text(), "iic def\niii jkl");
+    let mut s = Session::new("abc def");
+    s.shared.block_insert_aliases = true;
+    s.keys("viwd");
+    assert_eq!(s.text(), " def");
+}
