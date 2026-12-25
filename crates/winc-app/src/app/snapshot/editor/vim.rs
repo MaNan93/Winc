@@ -197,3 +197,57 @@ fn rtl_shared_child_history() {
     assert_eq!(text(&app), "left");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn mouse_selection_stays_block_when_ctrl_v_repeats_or_ctrl_is_released() {
+    use winit::event::MouseButton;
+    use winit::keyboard::ModifiersState;
+
+    for held in [false, true] {
+        let (mut app, dir) = vim_app("vim-drag-block", "abcd\nefgh\nijkl\n");
+        let t = app.layout.text;
+        let axis = app.metrics.text_x(t.x + TEXT_PAD);
+        let at = |col| {
+            axis.x(app
+                .editor
+                .active()
+                .unwrap()
+                .col_to_x(0, col, app.editor.active_tab_width()))
+        };
+        let (x1, x2) = (at(1), at(3));
+        let h = app.fonts.line_height;
+        app.on_mouse_move(x1, t.y + h * 0.5);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(x2, t.y + h * 2.5);
+        if !held {
+            app.on_mouse_up(MouseButton::Left);
+        }
+        app.modifiers_changed(ModifiersState::CONTROL);
+        app.vim_sync();
+        let ctrl_v = winc_vim::Key::ctrl('v');
+        assert!(app.vim_physical_press(ctrl_v, false));
+        paint(&mut app);
+        if !held {
+            assert!(app.vim_physical_press(ctrl_v, true));
+        }
+        app.modifiers_changed(ModifiersState::empty());
+        app.text_drag_modifiers_changed();
+        if held {
+            app.on_mouse_up(MouseButton::Left);
+        }
+        paint(&mut app);
+        assert_eq!(
+            app.vim_engine().unwrap().visual_kind(),
+            Some(winc_vim::VisualKind::Block)
+        );
+        assert_eq!(app.editor.active().unwrap().selections().0.len(), 3);
+        if held {
+            keys(&mut app, "cX<Esc>");
+            assert_eq!(text(&app), "aXd\neXh\niXl\n");
+        } else {
+            assert!(app.vim_physical_press(ctrl_v, false));
+            assert_eq!(app.vim_mode(), Some(Mode::Normal));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

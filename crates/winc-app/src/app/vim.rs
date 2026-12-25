@@ -779,7 +779,7 @@ impl App {
             self.vim_copy_selection();
             return true;
         }
-        let handled = self.vim_press(key);
+        let handled = self.vim_physical_press(key, event.repeat);
         if handled {
             self.vim_notice_key(key);
         }
@@ -791,6 +791,31 @@ impl App {
         {
             state.highlight = false;
             self.request_redraw();
+        }
+        handled
+    }
+
+    /// Ctrl+V 切换一次块选区。忽略系统连发，保留松开后再按一次退出的行为。
+    pub(in crate::app) fn vim_physical_press(&mut self, key: winc_vim::Key, repeat: bool) -> bool {
+        use crate::app::Drag;
+        let toggle = key == winc_vim::Key::ctrl('v');
+        if toggle && repeat && self.vim_mode() != Some(Mode::Insert) {
+            return true;
+        }
+        let handled = self.vim_press(key);
+        // 鼠标尚未松开时，后续移动或 Ctrl 松开会用原拖选端点覆盖块选区。
+        if toggle
+            && handled
+            && self.vim_engine().and_then(|vim| vim.visual_kind()) == Some(VisualKind::Block)
+            && matches!(
+                self.pointer.drag,
+                Drag::SelectSwitch { .. } | Drag::Select { .. } | Drag::SelectLine { .. }
+            )
+        {
+            self.pointer.drag = Drag::None;
+            self.pointer.text_drag_doc = None;
+            self.pointer.drag_scrolled_at = None;
+            self.update_cursor_icon();
         }
         handled
     }
