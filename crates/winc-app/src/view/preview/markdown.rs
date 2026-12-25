@@ -165,7 +165,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             _ => None,
         })
         .flatten();
-    let pinned = pinned_col.is_some();
     let (mut left, mut width) = match (outline, pinned_col) {
         (true, Some(col)) => {
             let pushed = area.x + TOC_PINNED_EDGE + col + numbers;
@@ -188,12 +187,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (left, width) = drag_view::make_room(numbers, (left, width), floor, area.right() - pad);
     }
     app.hits.markdown_numbers = numbers;
-    // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手和钉住的标题列表；标题指示条浮在
-    // 表格之上。设置为限制在正文宽度以内时不占用留白。
+    // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手和标题目录（含未钉住时的指示条），避免表格
+    // 与左侧目录或指示条重叠。设置为限制在正文宽度以内时不占用留白。
     let fit = app.config.markdown_fit_tables == Some(true);
     let bleed = match !fit && has_tables(&parsed) {
         true => {
-            let left_bleed = if numbers > 0.0 || handles || pinned {
+            let left_bleed = if numbers > 0.0 || handles || outline {
                 0.0
             } else {
                 (left - (area.x + pad)).max(0.0)
@@ -869,15 +868,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
     let inline = laid.blocks.iter().any(|entry| entry.block.preedit);
     let composing = composing.filter(|_| inline);
-    // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
-    // 滑动过程中随所在的块移动。
-    let live_point = live_caret.map(|source| {
+    // 光标的绘制位置：找不到时仅在空文档或光标位于第一块之前回退到内容左上角，
+    // 避免落在渲染态公式块等无文字块中时误把光标画到文首。滑动过程中随所在的块移动。
+    let live_point = live_caret.and_then(|source| {
         let in_preedit = composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-        let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
-            0.0,
-            pad,
-            (key.base * 0.85 * 1.4).round(),
-        ));
+        let (x, y, h) = in_preedit
+            .or_else(|| laid.caret_point(source))
+            .or_else(|| {
+                laid.ranges
+                    .first()
+                    .is_none_or(|r| source < r.start)
+                    .then_some((0.0, pad, (key.base * 0.85 * 1.4).round()))
+            })?;
         let block = laid
             .ranges
             .iter()
@@ -904,7 +906,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        (source, point, shape)
+        Some((source, point, shape))
     });
     md.layout = Some(laid);
     md.motion = motion;

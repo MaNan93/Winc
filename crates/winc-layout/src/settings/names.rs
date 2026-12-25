@@ -62,6 +62,7 @@ impl Setting {
             S::OutlinePosition => "editor.outlinePosition",
             S::LineNumbers => "editor.lineNumbers",
             S::DiffInline => "editor.diffInline",
+            S::DiffAlign => "editor.diffAlignUnchanged",
             S::DiffCollapse => "editor.diffCollapseUnchanged",
             S::DiffIndentHeuristic => "editor.diffIndentHeuristic",
             S::RenderWhitespace => "editor.renderWhitespace",
@@ -73,6 +74,7 @@ impl Setting {
             S::StatusBar => "editor.statusBar",
             S::FullTabNames => "editor.fullTabNames",
             S::TabBarNavigation => "editor.tabBarNavigation",
+            S::TabActionCloseVisibility => "editor.tabActionCloseVisibility",
             S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
             S::RenameOnTabClick => "editor.renameOnTabClick",
             S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
@@ -138,6 +140,7 @@ impl Setting {
             S::LspProblems => "lsp.problems",
             S::LspInitializeTimeout => "lsp.initializeTimeout",
             S::FixOnSave => "format.fixOnSave",
+            S::OrganizeImportsOnSave => "format.organizeImportsOnSave",
             S::SkipOnSave => "format.onSaveExclude",
             S::TerminalShell => "terminal.shell",
             S::TerminalStartFolder => "terminal.startFolder",
@@ -230,6 +233,7 @@ impl Setting {
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => return None,
             S::OpenConfig
+            | S::OpenProjectConfig
             | S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
@@ -325,6 +329,7 @@ impl Setting {
             Setting::PreviewImagesOnHover => t!("settings-preview-images-on-hover"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
+            Setting::DiffAlign => t!("settings-diff-align"),
             Setting::DiffCollapse => t!("settings-diff-collapse"),
             Setting::DiffIndentHeuristic => t!("settings-diff-indent-heuristic"),
             Setting::RenderWhitespace => t!("settings-render-whitespace"),
@@ -338,6 +343,7 @@ impl Setting {
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::FullTabNames => t!("settings-full-tab-names"),
             Setting::TabBarNavigation => t!("settings-tab-bar-navigation"),
+            Setting::TabActionCloseVisibility => t!("settings-tab-action-close-visibility"),
             Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
             Setting::RenameOnTabClick => t!("settings-rename-on-tab-click"),
             Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
@@ -393,6 +399,7 @@ impl Setting {
             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::FormatOnSave => t!("settings-format-on-save"),
             Setting::FixOnSave => t!("settings-fix-on-save"),
+            Setting::OrganizeImportsOnSave => t!("settings-organize-imports-on-save"),
             Setting::SkipOnSave => t!("settings-skip-on-save"),
             Setting::LspAutoStart => t!("settings-lsp-auto-start"),
             Setting::LspInlayHints => t!("settings-lsp-inlay-hints"),
@@ -523,6 +530,7 @@ impl Setting {
             Setting::FileAssociations => t!("settings-file-associations"),
             Setting::DefaultApps => t!("settings-default-apps"),
             Setting::OpenConfig => t!("settings-open-config"),
+            Setting::OpenProjectConfig => t!("settings-open-project-config"),
             Setting::ExportSettings => t!("settings-export"),
             Setting::ImportSettings => t!("settings-import"),
             Setting::KeySearch => t!("settings-key-search"),
