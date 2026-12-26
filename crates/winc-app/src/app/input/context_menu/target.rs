@@ -15,6 +15,8 @@ pub enum MenuTarget {
     PageCopy(DocumentId, Option<u64>),
     /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。
     PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
+    /// 点击插件的标注后弹出的菜单。
+    PluginNotes(std::sync::Arc<crate::app::plugins::code::NoteMenu>),
     /// 插件列表顶部的「添加插件」菜单。
     InstallPlugin,
     /// 插件列表顶部的分类筛选菜单。
@@ -143,8 +145,6 @@ pub enum MenuTarget {
     Tool(Task, &'static str),
     /// 设置的语言服务器页中一种语言（语言 id）的第几个服务器（从 0 起，0 为主服务器）。
     LspServer(&'static str, usize),
-    /// 设置的语言服务器页中「服务器」一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 状态栏中一个文档的缩进。
     Indent(DocumentId),
     /// 状态栏中一个文档的行尾。

@@ -222,12 +222,9 @@ impl App {
         }
         let entries = match &target {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
-            MenuTarget::PreviewProviders(_, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
-            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
+            MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
+            MenuTarget::PageSelect(_, _, options, _) => targets::page_options(options.len()),
+            MenuTarget::PluginNotes(menu) => menu.entries(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -340,7 +337,6 @@ impl App {
             }
             &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
             &MenuTarget::LspServer(id, slot) => self.lsp_server_menu(id, slot),
-            MenuTarget::AddLspLanguage => self.lsp_language_menu(),
             &MenuTarget::Tool(task, id) => {
                 let row = self.settings.tool_row(tool_setting(task, id));
                 let install = row.is_some_and(|r| !r.install.is_empty());
