@@ -190,6 +190,8 @@ pub struct Vim {
     recording: Option<macros::Recording>,
     /// 等待回放的按键，以及各按键是否经过用户的映射。
     typeahead: VecDeque<(Key, bool)>,
+    /// 立即回放的嵌套层数。
+    play_depth: usize,
     /// 回放的预算；最外层的一次按键结束时清除。
     budget: Option<macros::Budget>,
     /// 回放的上限：按键数与时间。
@@ -198,6 +200,8 @@ pub struct Vim {
     aborted: bool,
     /// 最近一次按键中是否有命令失败。
     failed: bool,
+    /// 本次按键中是否已有保存或切换文档的命令交给宿主，见 [`Vim::hand_over`]。
+    handed_over: bool,
     /// 进行中的逐处确认。
     confirm: Option<substitute::Confirm>,
     /// 是否正在逐行执行 `:g` 的命令。
@@ -237,10 +241,12 @@ impl Default for Vim {
             line_literal: false,
             recording: None,
             typeahead: VecDeque::new(),
+            play_depth: 0,
             budget: None,
             limits: (macros::MAX_STEPS, macros::MAX_TIME),
             aborted: false,
             failed: false,
+            handed_over: false,
             confirm: None,
             in_global: false,
             sandboxed: false,
@@ -364,6 +370,7 @@ impl Vim {
             host.end_group();
         }
         self.budget = None;
+        self.handed_over = false;
     }
 
     /// 提示出错的 `message`，并记下命令已失败。
@@ -642,7 +649,7 @@ impl Vim {
             && host.mark(name).is_none()
         {
             let line = movement.motion == Motion::MarkLine;
-            if !host.app(AppCommand::GlobalMark { name, line }) {
+            if !self.hand_over(host, AppCommand::GlobalMark { name, line }) {
                 self.error(host, Message::NoMark(name));
             }
             return;
@@ -840,8 +847,12 @@ impl Vim {
         applied
     }
 
-    /// 文档只读时提示并返回真。
+    /// 文档只读，或已有保存、切换文档的命令交给宿主时，提示并返回真。
     fn blocked(&mut self, host: &mut impl Host) -> bool {
+        if self.handed_over {
+            self.error(host, Message::Unsupported);
+            return true;
+        }
         let blocked = host.read_only();
         if blocked {
             self.error(host, Message::ReadOnly);
@@ -978,6 +989,9 @@ impl Vim {
                 self.join_lines(shared, host, command, action == Action::JoinLines);
             }
             Action::Undo | Action::Redo => {
+                if self.handed_over {
+                    return self.error(host, Message::Unsupported);
+                }
                 let times = command.count.unwrap_or(1);
                 // 重做之后光标回到修改之前所在的行与列，而不是修改之后的位置；该行已不存在时
                 // 放在最后一行的行首。
@@ -1067,6 +1081,7 @@ impl Vim {
                 self.repeat_substitute(shared, host, action == Action::RepeatSubstituteAll);
             }
             Action::Definition
+            | Action::Rename
             | Action::Keyword
             | Action::SearchFiles
             | Action::OpenFile
@@ -1093,6 +1108,7 @@ impl Vim {
         let step = isize::try_from(number.unwrap_or(1)).unwrap_or(isize::MAX);
         let command = match action {
             Action::Definition => AppCommand::Definition,
+            Action::Rename => AppCommand::Rename,
             Action::Keyword => AppCommand::Hover,
             Action::SearchFiles => AppCommand::SearchFiles,
             Action::OpenFile => AppCommand::OpenFile,
@@ -1116,7 +1132,7 @@ impl Vim {
             self.end_visual(host);
             self.settle(host, visual.cursor);
         }
-        if !host.app(command) {
+        if !self.hand_over(host, command) {
             self.error(host, Message::Unsupported);
         }
     }
