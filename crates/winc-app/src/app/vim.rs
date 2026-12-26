@@ -803,7 +803,7 @@ impl App {
             return true;
         }
         let handled = self.vim_press(key);
-        // 鼠标尚未松开时，后续移动或 Ctrl 松开会用原拖选端点覆盖块选区。
+        // 左键仍按下时将后续移动交给 Vim；松开 Ctrl 不切回普通拖选。
         if toggle
             && handled
             && self.vim_engine().and_then(|vim| vim.visual_kind()) == Some(VisualKind::Block)
@@ -812,12 +812,33 @@ impl App {
                 Drag::SelectSwitch { .. } | Drag::Select { .. } | Drag::SelectLine { .. }
             )
         {
-            self.pointer.drag = Drag::None;
-            self.pointer.text_drag_doc = None;
-            self.pointer.drag_scrolled_at = None;
+            self.pointer.drag = Drag::VimBlock;
             self.update_cursor_icon();
         }
         handled
+    }
+
+    /// 延续鼠标拖选，避免直接改主选区让下一帧同步退回字符可视模式。
+    pub(in crate::app) fn vim_drag_block(&mut self, x: f32, y: f32) {
+        if self.vim_engine().and_then(|vim| vim.visual_kind()) != Some(VisualKind::Block) {
+            self.end_pointer_drag();
+            return;
+        }
+        let t = self.layout.text;
+        let scrolled = self.scroll_while_dragging(Some(x), y);
+        if let Some(pos) = self.pos_at(
+            x.clamp(t.x, t.right()),
+            y.clamp(t.y, (t.bottom() - 1.0).max(t.y)),
+        ) && let Some(mut state) = self.vim.take()
+        {
+            self.vim_with(&mut state, |vim, _, host| vim.drag_block(host, pos));
+            self.vim = Some(state);
+        }
+        if scrolled {
+            self.clamp_scroll();
+        }
+        self.reset_blink();
+        self.request_redraw();
     }
 
     /// 由片段插入进入插入模式，保留参照的文本。

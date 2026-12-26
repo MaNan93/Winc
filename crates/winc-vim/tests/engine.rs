@@ -292,3 +292,15 @@ fn block_insert_alias_keeps_literal_arguments_and_other_visual_objects() {
     s.keys("viwd");
     assert_eq!(s.text(), " def");
 }
+
+#[test]
+fn block_drag_can_cross_the_anchor_and_edit_backwards() {
+    let mut s = Session::new("abcd\nefgh\nijkl");
+    s.keys("jl<C-v>");
+    s.vim.drag_block(&mut s.host, 14);
+    s.vim.sync(&mut s.host);
+    s.vim.drag_block(&mut s.host, 0);
+    s.vim.sync(&mut s.host);
+    s.keys("cX<Esc>");
+    assert_eq!(s.text(), "Xcd\nXgh\nijkl");
+}

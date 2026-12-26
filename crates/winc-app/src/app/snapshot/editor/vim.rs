@@ -280,7 +280,12 @@ fn mouse_selection_stays_block_when_ctrl_v_repeats_or_ctrl_is_released() {
         app.modifiers_changed(ModifiersState::empty());
         app.text_drag_modifiers_changed();
         if held {
+            app.on_mouse_move(x2, t.y + h * 1.5);
+            paint(&mut app);
+            assert_eq!(app.editor.active().unwrap().selections().0.len(), 2);
+            app.on_mouse_move(x2 + (x2 - x1) / 2.0, t.y + h * 2.5);
             app.on_mouse_up(MouseButton::Left);
+            app.on_mouse_move(x1, t.y + h * 0.5);
         }
         paint(&mut app);
         assert_eq!(
@@ -290,7 +295,7 @@ fn mouse_selection_stays_block_when_ctrl_v_repeats_or_ctrl_is_released() {
         assert_eq!(app.editor.active().unwrap().selections().0.len(), 3);
         if held {
             keys(&mut app, "cX<Esc>");
-            assert_eq!(text(&app), "aXd\neXh\niXl\n");
+            assert_eq!(text(&app), "aX\neX\niX\n");
         } else {
             assert!(app.vim_physical_press(ctrl_v, false));
             assert_eq!(app.vim_mode(), Some(Mode::Normal));

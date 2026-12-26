@@ -262,6 +262,20 @@ impl Vim {
         self.visual.map(|visual| visual.kind)
     }
 
+    /// 鼠标拖动块选区的活动端。与 sync 一样把字符间的命中位置转成包含端点的光标。
+    pub fn drag_block(&mut self, host: &mut impl Host, head: usize) {
+        let Some(visual) = self.visual.filter(|v| v.kind == VisualKind::Block) else {
+            return;
+        };
+        let head = head.min(host.text().end_pos());
+        let cursor = if head > visual.anchor {
+            movement::prev_grapheme(host.text(), head)
+        } else {
+            head
+        };
+        self.settle(host, cursor);
+    }
+
     /// 行选择中光标所在的字符位置。选区覆盖折叠块时，范围端点可以在光标所在行之外。
     pub fn linewise_caret(&self) -> Option<usize> {
         self.visual

@@ -643,6 +643,8 @@ enum Drag {
         units: (usize, usize),
         columns: bool,
     },
+    /// Ctrl+V 接管拖选，矩形的固定端由 Vim 保存。
+    VimBlock,
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
         line: usize,
@@ -861,6 +863,7 @@ impl Drag {
         matches!(
             self,
             Drag::Select { .. }
+                | Drag::VimBlock
                 | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
