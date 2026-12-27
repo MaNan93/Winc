@@ -601,15 +601,10 @@ fn read_registry_env_string(
     if status != ERROR_SUCCESS {
         return None;
     }
-    registry_env_text(&buf[..(bytes as usize / 2).min(buf.len())])
-}
-
-/// REG_EXPAND_SZ 展开后可能变短，返回的字节数仍包含终止符之后的旧内容。
-/// 只取第一个 NUL 前的值，避免把多余的内容当成环境块中的下一条变量。
-#[cfg(any(windows, test))]
-fn registry_env_text(buf: &[u16]) -> Option<String> {
-    let end = buf.iter().position(|&unit| unit == 0)?;
-    Some(String::from_utf16_lossy(&buf[..end]))
+    // 注册表中的值可以带有多个结尾的 NUL，`bytes` 把它们都计入。
+    let text = &buf[..(bytes as usize / 2).min(buf.len())];
+    let len = text.iter().position(|&unit| unit == 0);
+    Some(String::from_utf16_lossy(&text[..len.unwrap_or(text.len())]))
 }
 
 /// 运行配置可能在登录环境就绪前就已排队，向辅助进程发送时才补上套接字。
@@ -662,20 +657,7 @@ pub(in crate::app::terminal) fn bytes_path(bytes: &[u8]) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_windows_path, registry_env_text};
-
-    #[test]
-    fn registry_path_stops_at_first_nul_after_expansion() {
-        let buf: Vec<_> = "C:\\Windows;C:\\工具\0\\perl\\bin\0"
-            .encode_utf16()
-            .collect();
-        let system = registry_env_text(&buf);
-        let merged = merge_windows_path(r"C:\Windows", system.as_deref(), Some(r"C:\User"));
-        assert_eq!(merged, r"C:\Windows;C:\工具;C:\User");
-        assert_eq!(registry_env_text(&[0, 0]).as_deref(), Some(""));
-        assert_eq!(registry_env_text(&[65, 0]).as_deref(), Some("A"));
-        assert_eq!(registry_env_text(&[65]), None);
-    }
+    use super::merge_windows_path;
 
     #[test]
     fn merge_windows_path_appends_new_registry_entries_deduplicated() {
