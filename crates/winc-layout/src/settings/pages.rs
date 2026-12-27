@@ -351,6 +351,7 @@ impl SettingsPage {
                         S::TabActionCloseVisibility,
                         S::MaxTabs,
                         S::HttpResponseBeside,
+                        S::OpenPlacesBeside,
                     ],
                 ),
                 group(
@@ -660,6 +661,7 @@ impl SettingsPage {
                     t!("settings-group-updates"),
                     vec![S::CheckUpdates, S::Updates],
                 ),
+                group(t!("settings-group-privacy"), vec![S::Telemetry]),
                 group(
                     t!("settings-group-links"),
                     vec![
@@ -706,7 +708,7 @@ impl Setting {
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
             S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
-            S::CheckUpdates => SettingsPage::About,
+            S::CheckUpdates | S::Telemetry => SettingsPage::About,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }
@@ -754,7 +756,8 @@ impl Setting {
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
             | S::MaxTabs
-            | S::HttpResponseBeside => SettingsPage::Files,
+            | S::HttpResponseBeside
+            | S::OpenPlacesBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
@@ -877,6 +880,7 @@ impl Setting {
             | S::PluginReset(..)
             | S::PluginResetAll(_)
             | S::PluginGlobalScope
+            | S::PluginOwnSettings(_)
             | S::PluginProject
             | S::PluginProblem(..)
             | S::PluginRequired(..)

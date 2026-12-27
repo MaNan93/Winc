@@ -76,6 +76,8 @@ pub struct Config {
     /// 发送 `.http` 请求后是否把响应显示在请求文件旁边的窗格里（没有分屏时向右拆分），默认为否，
     /// 响应在当前窗格的标签中显示。
     pub http_split_response: Option<bool>,
+    /// 单击定义、实现、用法等位置浮窗中的一项时是否在旁边的窗格打开，默认为是。
+    pub open_places_beside: Option<bool>,
     /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
     /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
     pub max_tabs: Option<usize>,
@@ -318,6 +320,12 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// 是否发送轻量匿名统计（每天最多一次，只含随机标识、版本、系统环境与启动耗时区间，不含个人
+    /// 数据、路径或文档内容），默认为是。
+    ///
+    /// 关闭后停止后续上报并保留本地随机标识，重新开启时继续复用，不会重复计入新安装；设置环境
+    /// 变量 `DO_NOT_TRACK=1` 或 `WINC_TELEMETRY=0` 同样禁用。
+    pub telemetry_enabled: Option<bool>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
     /// 提示框上勾选「不再询问」后写成 `false`，可在设置中重新打开。
@@ -789,11 +797,14 @@ pub enum TreeSortOrder {
     Name,
     /// 目录在前，同类按修改时间倒序（最近修改的在前），时间相同时按名称自然排序。
     Modified,
+    /// 目录在前（按名称自然排序），随后文件按扩展名自然排序（不区分大小写，无扩展名的空扩展名
+    /// 组在前），同组按名称自然排序。
+    Type,
 }
 
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
-    pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+    pub const ALL: [Self; 3] = [Self::Name, Self::Modified, Self::Type];
 }
 
 /// 复制路径时用的分隔符。

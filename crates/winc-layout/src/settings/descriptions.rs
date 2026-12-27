@@ -81,6 +81,7 @@ impl Setting {
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
             Setting::WheelZoom => Some(t!("settings-wheel-zoom-desc")),
             Setting::HttpResponseBeside => Some(t!("settings-http-response-beside-desc")),
+            Setting::OpenPlacesBeside => Some(t!("settings-open-places-beside-desc")),
             Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
@@ -157,6 +158,7 @@ impl Setting {
             Setting::RemoteServerDir => Some(t!("settings-remote-server-dir-desc")),
             Setting::HostShell => Some(t!("settings-host-shell-desc")),
             Setting::HostServerDir => Some(t!("settings-host-server-dir-desc")),
+            Setting::PluginOwnSettings(_) => Some(t!("settings-plugin-own-desc")),
             Setting::PluginCheckUpdates => Some(t!("settings-plugin-check-updates-desc")),
             Setting::GithubToken => Some(t!("settings-plugin-github-token-desc")),
             Setting::Plugin(_) => Some(""),
@@ -174,6 +176,7 @@ impl Setting {
             Setting::Proxy => Some(t!("settings-proxy-desc")),
             Setting::ProxyGit => Some(t!("settings-proxy-git-desc")),
             Setting::ProxyAi => Some(t!("settings-proxy-ai-desc")),
+            Setting::Telemetry => Some(t!("settings-telemetry-desc")),
             Setting::GitInlineBlame => Some(t!("settings-git-inline-blame-desc")),
             Setting::GitInlineBlameHoverDelay => {
                 Some(t!("settings-git-inline-blame-hover-delay-desc"))
