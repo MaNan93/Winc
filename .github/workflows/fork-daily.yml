@@ -12,6 +12,32 @@ concurrency:
   group: winc-fork-daily
   cancel-in-progress: false
 jobs:
+  release-notes:
+    if: github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Add missing fork notes from each published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --exclude-drafts --json tagName --jq '.[].tagName' > tags.txt
+          while read -r tag; do
+            [[ "$tag" =~ ^[0-9]+[.][0-9]+[.][0-9]+m$ ]] || continue
+            gh release view "$tag" --json body --jq .body > old.md
+            if grep -q '^## MaNan93 二次开发功能' old.md; then continue; fi
+            bash .github/scripts/fork-notes.sh "refs/tags/$tag" > notes.md
+            echo >> notes.md
+            cat old.md >> notes.md
+            gh release edit "$tag" --notes-file notes.md
+          done < tags.txt
   sync:
     if: github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -151,6 +177,10 @@ jobs:
       SOURCE_SHA: ${{ needs.sync.outputs.sha }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
           name: Winc-${{ needs.sync.outputs.version }}-EL8-x64-${{ github.run_number }}
@@ -175,7 +205,9 @@ jobs:
             echo "::error::Tag $VERSION already exists without a release. Check its target before publishing."
             exit 1
           fi
+          bash .github/scripts/fork-notes.sh "$SOURCE_SHA" > notes.md
+          printf '\n构建提交 [%s](https://github.com/%s/commit/%s)\n' "$SOURCE_SHA" "$GH_REPO" "$SOURCE_SHA" >> notes.md
           gh release create "$VERSION" "$linux" "$windows" --target "$SOURCE_SHA" \
-            --title "$VERSION" --latest --notes "MaNan93 Winc Vim fork · $VERSION · Windows x64 (unsigned) and Linux x64 (glibc 2.28). Source: $SOURCE_SHA"
+            --title "$VERSION" --latest --notes-file notes.md
           gh release view "$VERSION" --json tagName,name,assets,isDraft | jq -e --arg v "$VERSION" \
             '.tagName == $v and .name == $v and (.isDraft | not) and (.assets | length == 2)'
