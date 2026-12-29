@@ -11,10 +11,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    # Only the initial setup push and explicit manual runs may publish.
+    # Only this upstream merge and explicit manual runs may publish.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == 'aa286b4f99d270462456fa80fb1ca4fc2d01d0b7')
+      (github.event_name == 'workflow_dispatch' || github.event.before == 'd9d72f448e26c9753cd69e9d4b190eb46b3207c6')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
