@@ -108,6 +108,8 @@ pub struct TabBar {
     pub drag: Option<TabDrag>,
     /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
     pub save_into: Option<std::path::PathBuf>,
+    /// 拖出标签栏的标签此刻松开时，接收其文件的插件页面节点。
+    pub page_into: Option<DropZone>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 正在标签栏中内联重命名的文件标签（文档编号，输入框）。
@@ -169,6 +171,8 @@ pub(in crate::app) enum OpenOrigin {
     Lsp(LspSource),
     /// 由调试器停在调用栈帧时打开。
     Debug,
+    /// 由插件打开的项目外文件，使用当前项目的语言服务器，不记入最近打开的文件列表。
+    Workspace,
 }
 
 impl App {
@@ -247,8 +251,13 @@ impl App {
         self.open_file(path, true, false, None);
     }
 
+    /// 从文件树或位置历史打开 `path`。要求保留标签（`keep`）时直接打开，否则按预览标签设置打开。
+    pub(in crate::app) fn open_from_navigation(&mut self, path: &Path, keep: bool) {
+        self.open_file(path, !keep && self.preview_on_click(), false, None);
+    }
+
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
-    pub(in crate::app) fn preview_on_click(&self) -> bool {
+    pub(super) fn preview_on_click(&self) -> bool {
         self.config.preview_on_click == Some(true)
     }
 
@@ -265,18 +274,18 @@ impl App {
     /// 返回前台窗格中预览标签的序号。没有预览标签，或者它不在前台窗格、已固定、已关闭或已修改时
     /// 为 `None`。
     ///
-    /// 未启用预览标签时，提交视图仍在预览标签中打开未跟踪的文件。修改过（有可撤销或重做的修改）
-    /// 的预览标签成为普通标签，撤销修改后仍是普通标签。
+    /// 未启用预览标签时，提交视图仍在预览标签中打开未跟踪的文件。未保存的内容不能替换，
+    /// 有撤销或重做记录的标签在保存或撤销修改后也保留。
     pub(crate) fn preview_index(&self) -> Option<usize> {
         let id = self.tabs.preview?;
         let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
-        (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
+        (!doc.is_pinned() && !doc.is_dirty() && !doc.history.has_changes()).then_some(index)
     }
 
-    /// 第 `index` 个标签是预览标签时，使其成为普通标签。
+    /// 将第 `index` 个文档在各窗格中的预览标签转为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
-        if let Some(tab) = self.editor.tabs().get(index)
+        if let Some(tab) = self.editor.documents.get(index)
             && self.forget_preview_tab(tab.id)
         {
             self.queue_recent_file(index);
@@ -403,8 +412,13 @@ impl App {
     }
 
     /// 直接使用在工作线程核对的路径和同一次读取的内容。
-    pub(in crate::app) fn open_checked_text(&mut self, path: &Path, opened: winc_editor::Opened) {
-        self.open_text_tab(false, Some(opened), None, |editor| {
+    pub(in crate::app) fn open_checked_text(
+        &mut self,
+        path: &Path,
+        opened: winc_editor::Opened,
+        origin: Option<OpenOrigin>,
+    ) {
+        self.open_text_tab(false, Some(opened), origin, |editor| {
             editor.open_resolved(path)
         });
     }
@@ -416,6 +430,7 @@ impl App {
         origin: Option<OpenOrigin>,
         open: impl FnOnce(&mut Editor) -> usize,
     ) {
+        self.vim_commit_insert_prefix();
         let replace = self.preview_index().map(|at| self.editor.documents[at].id);
         if replace.is_none()
             && let Some(id) = self.tabs.preview.take()
@@ -436,7 +451,11 @@ impl App {
                 (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
                 (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
                 (true, OpenOrigin::Debug) => self.debug.record_opened(id),
-                (false, OpenOrigin::Debug) => {}
+                (true, OpenOrigin::Workspace) => {
+                    self.debug.record_opened(id);
+                    self.record_workspace_origin(id);
+                }
+                (false, OpenOrigin::Debug | OpenOrigin::Workspace) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
@@ -952,6 +971,7 @@ impl App {
         let index = self.editor.bring(index);
 
         if self.editor.active != Some(index) {
+            self.vim_commit_insert_prefix();
             self.auto_save_active();
         }
         self.editor.active = Some(index);
@@ -961,6 +981,7 @@ impl App {
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
+        self.clamp_text_scroll();
         self.auto_reveal_active();
         self.request_redraw();
     }
@@ -1087,7 +1108,7 @@ impl App {
         if let Some(id) = opener {
             self.editor.set_tab_opener(id);
         }
-        self.focus_new_file(None);
+        self.finish_new_file(None, true, opener);
     }
 
     /// 将插件输出或恢复的文字放入新文档，保留未保存状态，标签仍放在同组末尾。
@@ -1096,20 +1117,46 @@ impl App {
         text: String,
         language: Option<&'static winc_syntax::Language>,
     ) {
+        self.add_text_tab(text, language, true);
+    }
+
+    /// 加入带文字的未命名标签。切到新标签时返回原标签，否则保留当前文档和输入焦点。
+    pub(in crate::app) fn add_text_tab(
+        &mut self,
+        text: String,
+        language: Option<&'static winc_syntax::Language>,
+        activate: bool,
+    ) -> Option<DocumentId> {
+        let opener = self.editor.active().map(|doc| doc.id);
         let mut doc = self.editor.untitled_document();
         doc.replace_text_range(0..0, text, Selection::point(0));
         if let Some(rope) = doc.text().rope() {
             doc.line_ending = winc_core::text::LineEnding::detect(rope);
         }
         self.editor.insert_document(doc);
-        self.focus_new_file(language);
+        self.finish_new_file(language, activate, opener);
+        opener.filter(|_| activate)
     }
 
-    fn focus_new_file(&mut self, language: Option<&'static winc_syntax::Language>) {
+    fn finish_new_file(
+        &mut self,
+        language: Option<&'static winc_syntax::Language>,
+        activate: bool,
+        opener: Option<DocumentId>,
+    ) {
         if let Some(language) = language.or_else(|| self.default_language()) {
             self.editor.choose_active_language(language);
+            if language.id == "markdown"
+                && let Some(index) = self.editor.active
+            {
+                self.editor.apply_default_preview(index);
+            }
         }
-        self.set_focus(Focus::Editor);
+        if activate {
+            self.set_focus(Focus::Editor);
+        } else if let Some(id) = opener {
+            self.editor.active = self.editor.index_of(id);
+        }
         self.relayout();
         self.request_redraw();
     }

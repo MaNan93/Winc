@@ -14,7 +14,6 @@ use winc_core::text::EditBuffer;
 
 use super::*;
 use crate::Command;
-use crate::editing::folding::Tracked;
 
 impl Document {
     /// 替换一段文字并记入独立的撤销单元，完成后将主选区定位到 `after`。
@@ -54,23 +53,12 @@ impl Document {
             self.history.seal();
             return true;
         }
-        let Some(saved) = snapshot(&self.text) else {
+        let Some(saved) = self.text.snapshot() else {
             return false;
         };
-        Tracked {
-            text: &mut self.text,
-            folds: &mut self.folds,
-            bookmarks: &mut self.bookmarks,
-            whole: &mut self.whole,
-            marks: &mut self.marks,
-            parked: &mut self.parked,
-            lsp: &mut self.lsp,
-            run: &mut self.run,
-            inlays: &mut self.inlays,
-            snippet: &mut self.snippet_edits,
-            hold: false,
-        }
-        .replace(range.start, range.len(), &inserted);
+        self.tracked(EditKind::Replaced, false)
+            .0
+            .replace(range.start, range.len(), &inserted);
 
         let held = match &saved {
             Content::Large(large) => large.held_bytes(),
@@ -114,7 +102,7 @@ impl Document {
         let Some(inserted) = self.replacement(command).filter(|_| size > EDIT_LIMIT) else {
             return false;
         };
-        let Some(snapshot) = snapshot(&self.text) else {
+        let Some(snapshot) = self.text.snapshot() else {
             return false;
         };
         self.keep_provisional_for_command();
@@ -122,19 +110,7 @@ impl Document {
         let mut ranges: Vec<(usize, usize)> =
             selections.iter().map(|s| (s.from(), s.to())).collect();
         ranges.sort_unstable();
-        let mut text = Tracked {
-            text: &mut self.text,
-            folds: &mut self.folds,
-            bookmarks: &mut self.bookmarks,
-            whole: &mut self.whole,
-            marks: &mut self.marks,
-            parked: &mut self.parked,
-            lsp: &mut self.lsp,
-            inlays: &mut self.inlays,
-            run: &mut self.run,
-            snippet: &mut self.snippet_edits,
-            hold: false,
-        };
+        let (mut text, _) = self.tracked(EditKind::Replaced, false);
         for &(from, to) in ranges.iter().rev() {
             text.replace(from, to - from, &inserted);
         }
@@ -200,12 +176,4 @@ impl Document {
             _ => return None,
         })
     }
-}
-
-/// 复制文本 `text`：大文件只复制片段表，复制文件句柄失败（打开的文件太多）时返回 `None`。
-pub(super) fn snapshot(text: &Content) -> Option<Content> {
-    Some(match text {
-        Content::Rope(rope) => Content::Rope(rope.clone()),
-        Content::Large(large) => Content::Large(Box::new(large.try_clone().ok()?)),
-    })
 }

@@ -8,6 +8,7 @@ mod block;
 mod edit;
 mod ex;
 mod global;
+mod helix;
 mod insert;
 mod macros;
 mod map;
@@ -22,6 +23,7 @@ mod substitute;
 mod surround;
 mod view;
 
+pub use helix::{Filter, helix_app_commands, helix_defines};
 pub use map::{Mapped, Mapping};
 pub(crate) use options::option_names;
 pub use options::{Options, option_list};
@@ -111,6 +113,8 @@ pub struct Shared {
     last_find: Option<Find>,
     /// 上一次修改。
     repeat: Option<Repeat>,
+    /// Helix 键位的上一次插入：进入的命令与输入。
+    helix_insert: Option<(helix::How, Vec<Input>)>,
     /// 上一次查找。
     search: Option<search::Searched>,
     /// 查找历史，从旧到新排列。
@@ -121,9 +125,6 @@ pub struct Shared {
     by_line: Option<(usize, usize)>,
     /// 多个光标逐个粘贴期间，当前光标读到的寄存器内容。
     piece: Option<Content>,
-    /// 最近一次由多个光标写入寄存器的各段文本；寄存器的内容仍是这些文本时，同样个数的光标
-    /// 粘贴时逐个对应。
-    pieces: Option<Vec<String>>,
     /// `:set` 可以修改的选项。
     pub options: Options,
     /// 命令行的历史，从旧到新排列。
@@ -212,8 +213,10 @@ pub struct Vim {
     held: Option<macros::Recording>,
     /// 命令行中正在执行的是否为以 `|` 分隔的最后一条命令。
     ex_last: bool,
-    /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
-    mapped: Vec<(Key, bool)>,
+    /// 等待映射的后续按键期间保存的按键。
+    mapped: Vec<Key>,
+    /// Helix 键位的状态。
+    helix: helix::Helix,
 }
 
 impl Default for Vim {
@@ -253,6 +256,7 @@ impl Default for Vim {
             held: None,
             ex_last: true,
             mapped: Vec::new(),
+            helix: helix::Helix::default(),
         }
     }
 }
@@ -296,7 +300,7 @@ impl Vim {
 
     /// 下一个按键是否为写入文本或在行内查找的字符，而不是命令。
     pub fn awaits_text(&self) -> bool {
-        self.parser.awaits_text()
+        self.parser.awaits_text() || self.helix.awaits_text()
     }
 
     /// 是否正在插入模式中执行一条普通模式的命令：命令结束后回到插入模式，期间光标可以停在
@@ -312,6 +316,9 @@ impl Vim {
 
     /// 返回未完成命令已输入的按键，用于显示。
     pub fn pending(&self) -> &[Key] {
+        if self.helix.on && self.mode != Mode::Insert {
+            return self.helix.pending();
+        }
         self.parser.pending()
     }
 
@@ -319,6 +326,10 @@ impl Vim {
     pub fn caret(&self, host: &impl Host) -> usize {
         match self.visual {
             Some(visual) => visual.cursor.min(host.text().end_pos()),
+            None if self.helix.on && self.mode != Mode::Insert => {
+                let text = host.text();
+                helix::cursor(text, host.selection().clamped(text.end_pos()))
+            }
             None => host.selection().head,
         }
     }
@@ -395,6 +406,9 @@ impl Vim {
         if self.mode == Mode::Insert {
             return self.insert_key(shared, host, key);
         }
+        if self.helix.on {
+            return self.helix_key(shared, host, key);
+        }
         // 块选区中，独立的 i 和 Insert 与 I 一样在每行左边界插入。
         // 等待参数时保留原键，例如 ri 仍用字母 i 替换选区。
         let key = if shared.block_insert_aliases
@@ -448,6 +462,7 @@ impl Vim {
     /// 丢弃未完成的命令；焦点离开编辑区时调用。
     pub fn cancel_pending(&mut self) {
         self.parser.reset();
+        self.helix.cancel();
         self.mapped.clear();
     }
 
@@ -469,6 +484,7 @@ impl Vim {
 
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。
     pub fn reset(&mut self, host: &mut impl Host) {
+        self.commit_insert_prefix(host);
         self.parser.reset();
         if self.insert_group {
             host.end_group();
@@ -488,6 +504,7 @@ impl Vim {
         self.context = None;
         self.change_index = None;
         self.last_visual = None;
+        self.helix.detach();
         self.mode = Mode::Normal;
         // 可视模式的选区收回为光标，否则下一次同步会重新进入可视模式。
         match self.visual.take() {
@@ -516,6 +533,7 @@ impl Vim {
         self.replayed = None;
         self.owned = false;
         self.visual = None;
+        self.helix.detach();
         self.mode = Mode::Normal;
         self.shown = None;
     }
@@ -529,6 +547,9 @@ impl Vim {
         let selection = host.selection();
         if self.mode == Mode::Insert || self.shown == Some(selection) {
             return;
+        }
+        if self.helix.on {
+            return self.helix_sync(host);
         }
         // 选区被其他操作改动：逐处确认到此结束。
         if self.confirm.take().is_some() {
@@ -897,10 +918,9 @@ impl Vim {
         match name {
             Some('_') => None,
             Some('+' | '*') => read_clipboard(shared, &mut || host.clipboard()),
-            Some('%') => host.file_name().map(|text| Content {
-                kind: Kind::Charwise,
-                text,
-            }),
+            Some('%') => host
+                .file_name()
+                .map(|text| Content::new(Kind::Charwise, text)),
             None | Some('"') if shared.clipboard == Clipboard::Always => {
                 read_clipboard(shared, &mut || host.clipboard())
                     .or_else(|| shared.registers.get(None).cloned())
@@ -1067,6 +1087,7 @@ impl Vim {
             | Action::InsertIndent
             | Action::InsertOutdent
             | Action::InsertRegister
+            | Action::InsertBreakUndo
             | Action::InsertNormal
             | Action::InsertBelow
             | Action::InsertAbove => {}
@@ -1301,6 +1322,14 @@ impl Vim {
         });
         self.mode = Mode::Visual;
     }
+}
+
+/// 返回宿主的全部选区与主选区的下标。
+fn selections(host: &impl Host) -> (Vec<Selection>, usize) {
+    let all = host.selections();
+    let primary = host.selection();
+    let index = all.iter().position(|s| *s == primary).unwrap_or(0);
+    (all, index)
 }
 
 /// 普通与可视模式下没有定义的按键是否由 Vim 层吞掉：可见字符不交给宿主，其余按键交给宿主。

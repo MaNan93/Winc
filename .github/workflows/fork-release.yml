@@ -14,7 +14,7 @@ jobs:
     # Only this upstream merge and explicit manual runs may publish.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == 'd9d72f448e26c9753cd69e9d4b190eb46b3207c6')
+      (github.event_name == 'workflow_dispatch' || github.event.before == '658f394c1952533cc2147fbc09f070c5e6b548db')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}

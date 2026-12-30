@@ -138,8 +138,7 @@ impl App {
         }
     }
 
-    /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
-    /// 窗口切到前台。
+    /// 打开 `targets` 里的文件，`文件:行:列` 跳到该位置，再把窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
         self.open_files_for_caller(targets, None);
     }
@@ -155,13 +154,15 @@ impl App {
             self.refresh_config_notice(true);
         }
         for target in targets {
-            if self.is_folder(&target.path) {
-                continue;
-            }
-            // 项目文件：窗口已按其第一个目录选定，此处载入项目。
-            if crate::app::workspace::project::is_project(&target.path) {
-                self.open_folder(&target.path);
-                continue;
+            // 本机目录和项目文件已在选窗时处理。远端路径要在连接后才能判断是否为目录。
+            if winc_backend::is_remote(&target.path) {
+                if self.is_folder(&target.path) {
+                    continue;
+                }
+                if winc_config::project_kind(&target.path).is_some() {
+                    self.open_folder(&target.path);
+                    continue;
+                }
             }
             self.open_path_or_new(&target.path, target.pos);
             if answer.is_some()
@@ -597,6 +598,7 @@ impl App {
         );
         self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
         self.prepare_background_hover();
+        (self.frame.page_moving, self.frame.page_spinning) = (false, false);
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_frame_damage();
         self.end_scroll_frame(scrolled);

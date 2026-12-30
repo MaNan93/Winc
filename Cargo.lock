@@ -3567,6 +3567,7 @@ dependencies = [
 name = "winc-typeset"
 version = "0.0.0"
 dependencies = [
+ "cpui-icons",
  "cpui-render",
  "icu_segmenter",
  "objc2-core-foundation",
@@ -3599,6 +3600,7 @@ dependencies = [
  "notify 9.0.1",
  "winc-backend",
  "winc-config",
+ "winc-search",
 ]
 
 [[package]]

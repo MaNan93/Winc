@@ -365,10 +365,7 @@ impl App {
             return;
         };
         if let Some(config) = tab.run.clone() {
-            // 代码插件打开的程序由插件重新打开，标签留着供插件读取输出。
-            if !config.code {
-                self.start_run(config);
-            }
+            self.rerun_config(config);
             return;
         }
         let (cwd, name, old, shell) =
@@ -628,7 +625,7 @@ impl App {
                 python,
             )
         });
-        let scrollback = self.config.terminal_scrollback.unwrap_or(SCROLLBACK);
+        let scrollback = self.terminal_scrollback();
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
@@ -1042,7 +1039,8 @@ impl App {
             }
             FromHelper::Event { tab: id, event } => match event {
                 Event::Title(title) => {
-                    if let Some(tab) = t.by_id(id) {
+                    self.debug_terminal_ready(id, &title);
+                    if let Some(tab) = self.terminal.by_id(id) {
                         tab.set_title(title);
                     }
                 }
