@@ -1,18 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source_ref=${1:?source commit or tag}
-printf '## MaNan93 二次开发功能\n\n'
-git show "$source_ref:FORK.md" | awk '
-  /^## Vim 操作/ { active=1; next }
-  /^## / { active=0 }
-  active { print; if (/^\| .*gf/) found=1 }
-  END { if (!found) exit 1 }
-'
 cat <<'NOTES'
-### 安装包
+### MaNan93 二次开发
 
-- **Linux x64** · AppImage，兼容 Rocky Linux 8（glibc 2.28），可解压运行。
-- **Windows x64** · 未签名的当前用户安装包，包含 WSL 服务端。
-
+- Vim 模式下按住鼠标左键拖选，配合 `Ctrl+V` 切换并保持矩形选择。
+- 矩形选择模式增加 `i`、`Insert` 插入快捷键。
+- Vim 普通模式下 `Shift+左键` 搜索完整单词。
+- 增强 `gf` 跳转，支持 RTL 嵌套 filelist、`-f`、`-F`、`+incdir+` 及环境变量路径。
+- 跳转历史保留 filelist 路径解析上下文。
 NOTES
-printf '[完整使用说明](https://github.com/MaNan93/Winc/blob/%s/FORK.md)\n'  "${source_ref#refs/tags/}"
