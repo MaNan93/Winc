@@ -11,10 +11,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    # Validate this merge on push. Publish only on manual runs.
+    # Only this merge or a manual dispatch may start a release.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == 'b1cb774fd65cbde54ed3ce20355c3ee7dd6662c6')
+      (github.event_name == 'workflow_dispatch' || github.event.before == '56afa851111cca13f16cee5694aebf72b41ff91e')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
@@ -172,7 +172,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
-    if: github.event_name == 'workflow_dispatch'
     needs: [prepare, linux, windows, vim-tests]
     runs-on: ubuntu-latest
     permissions:

@@ -1,10 +1,14 @@
 # Winc Vim 修改版
 
-本分支在 [DEEIX-AI/Winc 的 dev 提交 77b28579](https://github.com/DEEIX-AI/Winc/commit/77b28579f404228d8226922c96af5f1206ed66dd) 上开发。在设置中的“关于”页可看到 MaNan93 Fork 标识。原项目的版权和许可证见 [NOTICE](NOTICE) 和 [LICENSE](LICENSE)。
+基于 [DEEIX-AI/Winc dev](https://github.com/DEEIX-AI/Winc/tree/dev)，运行 `winc --version` 可查看构建时的官方基准提交。在设置中的“关于”页可看到 MaNan93 Fork 标识。原项目的版权和许可证见 [NOTICE](NOTICE) 和 [LICENSE](LICENSE)。
 
 ## 构建版本号
 
 GitHub Actions 在准备构建时按北京时间生成版本号，格式为 `官方版本号m.YYYYMMDD.工作流运行序号`，例如 `0.4.0m.20261231.5`。序号沿用 GitHub Actions 的运行编号，每天不归零。Windows 和 Linux 的安装包文件名、中英文“关于”页、Release 标题和标签使用同一版本号。
+
+## Linux X11 中文输入
+
+默认使用 winit 处理输入法，兼容 Fcitx 4。无需设置环境变量。运行 `WINC_XIM_BACKEND=custom winc --new-instance` 可在新进程中使用上游的自定义 XIM 实现。Windows 和 Wayland 保持原有行为。
 
 ## Vim 操作
 

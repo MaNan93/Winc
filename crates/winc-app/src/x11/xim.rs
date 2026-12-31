@@ -106,6 +106,18 @@ pub(crate) fn sync(
     let Some(id) = super::x11_id(window) else {
         return false;
     };
+    // On Linux X11, let winit manage the input context for Fcitx 4 compatibility.
+    // Read once so a running process never switches between live XIM clients.
+    #[cfg(target_os = "linux")]
+    {
+        static CUSTOM: OnceLock<bool> = OnceLock::new();
+        if !*CUSTOM.get_or_init(|| {
+            std::env::var_os("WINC_XIM_BACKEND").as_deref()
+                == Some(std::ffi::OsStr::new("custom"))
+        }) {
+            return false;
+        }
+    }
     let scale = window.scale_factor();
     let spot = area.map(|area| (physical(area.x, scale), physical(area.y, scale)));
     let mut state = lock();

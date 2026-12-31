@@ -220,6 +220,9 @@ pub enum UserEvent {
     /// 需要重新计算布局并重绘。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TrafficLightsMoved,
+    /// macOS 应用隐藏或恢复显示，已经被遮挡的窗口不一定收到新的遮挡通知。
+    #[cfg(target_os = "macos")]
+    ApplicationVisibilityChanged,
     /// 窗口外观变化后重新摆放红绿灯。
     #[cfg(target_os = "macos")]
     RepositionTrafficLights,
