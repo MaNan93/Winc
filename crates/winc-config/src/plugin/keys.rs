@@ -64,6 +64,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "languages",
     "fileIcons",
     "directoryIcons",
+    "agentIcons",
     "grammarFragments",
     "settings",
     "inputs",
@@ -93,6 +94,9 @@ pub const FILE_ICON_FIELDS: &[&str] = &["icon", "extensions", "fileNames"];
 
 /// 目录图标条目的键。
 pub const DIRECTORY_ICON_FIELDS: &[&str] = &["icon", "directoryNames"];
+
+/// 终端程序图标条目的键。
+pub const AGENT_ICON_FIELDS: &[&str] = &["icon", "names"];
 
 /// 声明新语言的语言条目的键。
 pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
@@ -469,6 +473,7 @@ pub const MAIN_FIELDS: &[&str] = &[
     "binaries",
     "completion",
     "formatting",
+    "hover",
     "worktrees",
     "messages",
 ];
@@ -478,6 +483,9 @@ pub const COMPLETION_FIELDS: &[&str] = &["languages", "triggerCharacters", "tran
 
 /// `main.formatting` 可用的键。
 pub const FORMATTING_FIELDS: &[&str] = &["languages"];
+
+/// `main.hover` 可用的键。
+pub const HOVER_FIELDS: &[&str] = &["languages"];
 
 /// `main.binaries` 中表示系统与架构的键。
 pub const BINARY_TARGETS: &[&str] = &[
