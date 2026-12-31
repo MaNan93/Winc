@@ -182,10 +182,14 @@ pub struct Palette {
     pub match_brace: Color,
     /// 光标所在的词在其他位置的出现；比选区淡得多，并与括号匹配的灰色区分开。
     pub occurrence: Color,
+    /// 语言服务器标记为写入访问的引用高亮底色。
+    pub occurrence_write: Color,
     /// 滚动条滑块的颜色，半透明，叠在卡片上。
     pub scrollbar: Color,
     /// 滚动条上标出光标所在词的其他出现所在行的颜色：不带色相的灰，和 Git 改动的蓝、绿分开。
     pub ruler_occurrence: Color,
+    /// 滚动条上标出写入访问引用所在行的颜色。
+    pub ruler_occurrence_write: Color,
     /// 滚动条上标出光标所在行的颜色。
     pub ruler_caret: Color,
     /// 鼠标悬停在滚动条上或正在拖动滚动条时，滑块的颜色。
@@ -320,7 +324,14 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 ///
 /// `min` 不大于 1，或 `fg` 与 `bg` 相同时原样返回，终端程序用相同的字色与底色隐去文字。
 pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
-    if min <= 1.0 || fg == bg || contrast(fg, bg) >= min {
+    if fg == bg {
+        return fg;
+    }
+    ensure_contrast(fg, bg, min)
+}
+
+fn ensure_contrast(fg: Color, bg: Color, min: f32) -> Color {
+    if min <= 1.0 || contrast(fg, bg) >= min {
         return fg;
     }
     let lighter = luminance(fg) > luminance(bg);
@@ -549,6 +560,12 @@ impl Tokens {
 }
 
 impl Palette {
+    /// 危险操作的实色底，悬停时加深，确保白色文字的对比度不低于 4.5。
+    pub fn danger_fill(&self, hovered: bool) -> Color {
+        let base = ensure_contrast(opaque(self.error, self.popup_bg), self.text_on_accent, 4.5);
+        if hovered { mix(BLACK, base, 0.1) } else { base }
+    }
+
     /// 提交图车道与仓库标记共用的颜色顺序，首色为蓝色。
     pub fn git_lane(&self, color: u8) -> Color {
         const ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
@@ -648,8 +665,10 @@ impl Palette {
             },
             match_brace: ink.alpha(if dark { 0.12 } else { 0.1 }),
             occurrence: t.accent.alpha(if dark { 0.14 } else { 0.1 }),
+            occurrence_write: t.accent.alpha(if dark { 0.28 } else { 0.22 }),
             scrollbar: ink.alpha(if dark { 0.16 } else { 0.18 }),
             ruler_occurrence: ink.alpha(if dark { 0.34 } else { 0.24 }),
+            ruler_occurrence_write: t.accent.alpha(if dark { 0.55 } else { 0.45 }),
             ruler_caret: ink.alpha(if dark { 0.55 } else { 0.45 }),
             scrollbar_active: ink.alpha(if dark { 0.32 } else { 0.36 }),
             drop_target: t.accent.alpha(if dark { 0.14 } else { 0.1 }),

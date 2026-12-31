@@ -9,6 +9,7 @@ use winc_editor::goto::{self, TargetPos};
 
 use super::search_dialog::{PREVIEW_PAD, preview::Preview};
 use super::*;
+use crate::app::remote::path as remote_path;
 use crate::winc::WindowKey;
 use winc_layout::PickerParts;
 
@@ -105,19 +106,10 @@ pub(crate) fn typed_path(query: &str, home: Option<&Path>) -> Option<PathBuf> {
     (path.is_absolute() && winc_backend::fs::is_file(&path)).then_some(path)
 }
 
-/// 远端项目打开时，把快速打开中输入的 POSIX 绝对路径按当前远端主机解析为虚拟路径。
-///
-/// 不访问网络（界面线程禁止阻塞）；文件是否存在交由打开流程异步确认。不是绝对路径、以 `/` 结尾
-/// 或解析为根目录时返回 `None`。
-fn remote_typed_path(root: &Path, query: &str) -> Option<PathBuf> {
-    let query = query.trim();
-    if !query.starts_with('/') || query.ends_with('/') {
-        return None;
-    }
-    let resolved = winc_backend::resolve(root, query)?;
-    winc_backend::locate(&resolved)
-        .is_some_and(|loc| !loc.name().is_empty())
-        .then_some(resolved)
+/// 绝对路径和主目录路径可直接打开，含通配符时仍需查表。
+pub(super) fn needs_remote_index(input: &str) -> bool {
+    let absolute = input.starts_with('/') || remote_path::home_relative(input);
+    !input.is_empty() && !input.starts_with(':') && (!absolute || input.contains('*'))
 }
 
 /// 用户的主目录；相应的环境变量未设置时为 `None`。
@@ -259,10 +251,10 @@ impl App {
         self.overlays.picker.tab_windows = None;
         self.overlays.picker.compare_file = None;
         self.overlays.picker.open = true;
-        // 上一次没能列出远端的文件：打开面板时重试。
-        let index = &mut self.overlays.picker.index;
+        // 失败后等到确实要列目录时再重试，避免和已有的失效标记各触发一次遍历。
+        let index = &self.overlays.picker.index;
         if index.failed() && index.is_ready() {
-            index.refresh();
+            self.overlays.picker.stale = true;
         }
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         let seed = if recent { None } else { self.picker_seed() };
@@ -284,6 +276,7 @@ impl App {
     /// 位置浮窗关闭后淡出：按关闭时的状态再绘制 100 ms（见 [`PlacesGhost`]）。
     pub(in crate::app) fn close_picker(&mut self) {
         let form = self.picker_chooses_form_base();
+        let was_terminal_dirs = self.overlays.picker.terminal_dirs().is_some();
         self.drop_symbols();
         self.drop_workspace_symbols();
         self.end_goto_preview(false);
@@ -342,6 +335,8 @@ impl App {
                 Focus::PluginInput
             } else if form {
                 Focus::Dialog
+            } else if was_terminal_dirs {
+                Focus::Terminal
             } else {
                 Focus::Editor
             });
@@ -651,6 +646,7 @@ impl App {
                 return;
             }
             PickerMode::Python(_) => return self.python_picker_refresh(),
+            PickerMode::TerminalDirs(_) => return self.terminal_dirs_refresh(),
             PickerMode::Notices => return self.notice_history_refresh(),
             PickerMode::Remote(_) => return self.remote_picker_refresh(),
             PickerMode::Vim(_) => return self.vim_list_refresh(),
@@ -677,17 +673,27 @@ impl App {
 
         // 完整路径只列出指定文件，避免模糊匹配忽略空格后选中另一个文件。
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
-        let path = path.trim().to_owned();
-        self.overlays.picker.goto = goto;
-        let glob = path.contains('*');
-        let typed = match self
+        let path = path.trim();
+        let remote = self
             .editor
             .root()
-            .filter(|root| winc_backend::is_remote(root))
-        {
+            .filter(|root| winc_backend::is_remote(root));
+        let path = if let Some(root) = remote.filter(|_| remote_path::home_relative(path)) {
+            let Some(path) = remote_path::home_path(root, path) else {
+                self.overlays.picker.hits.clear();
+                self.overlays.picker.index.forget_query();
+                return;
+            };
+            path
+        } else {
+            path.to_owned()
+        };
+        self.overlays.picker.goto = goto;
+        let glob = path.contains('*');
+        let typed = match remote {
             Some(_) if glob => None,
-            Some(root) => remote_typed_path(root, &path),
-            _ => typed_path(&path, home_dir().as_deref()),
+            Some(root) => remote_path::typed_file(root, &path),
+            None => typed_path(&path, home_dir().as_deref()),
         };
         if let Some(file) = typed {
             let picker = &mut self.overlays.picker;
@@ -696,27 +702,35 @@ impl App {
                 .position_of(&file)
                 .filter(|&i| index.absolute(i).as_ref() == Some(&file));
             // 本机文件已确认存在。远端工作区内未收录的路径可能尚未输完，继续在文件表中查找。
-            if hit.is_some() || !winc_backend::is_remote(&file) || index.relative(&file).is_none() {
+            if hit.is_some()
+                || !winc_backend::is_remote(&file)
+                || index.root().is_none()
+                || index.relative(&file).is_none()
+            {
                 picker.hits = vec![hit.unwrap_or_else(|| index.outside(file))];
                 index.forget_query();
                 return;
             }
         }
         // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
-        if self.editor.root().is_none() {
+        let Some(root) = self.editor.root() else {
             self.overlays.picker.hits.clear();
             return;
-        }
-        // 远端只在需要筛选时建表。普通绝对路径直接打开，带通配符的绝对路径仍需查表。
-        if self.index_deferred()
-            && !self.overlays.picker.recent_files()
-            && (path.is_empty() || !glob && path.starts_with('/'))
-        {
-            self.overlays.picker.hits.clear();
-            self.overlays.picker.recent = 0;
+        };
+        let recent_only = self.overlays.picker.recent_files();
+        let remote = winc_backend::is_remote(root);
+        if remote && recent_only {
+            let extra = self.extra_folders();
+            self.overlays.picker.index.prepare_history(root, &extra);
+        } else if !remote || needs_remote_index(&path) {
+            self.prepare_index();
+        } else if self.index_deferred() {
+            let picker = &mut self.overlays.picker;
+            picker.hits.clear();
+            picker.index.forget_query();
+            picker.recent = 0;
             return;
         }
-        self.prepare_index();
         let query = self.file_query(&path, glob);
 
         // 最近打开过、文件表中没有的文件（被忽略或已删除）要看磁盘上是否还在，只看这几个；打开的
@@ -732,7 +746,6 @@ impl App {
             .collect();
 
         // 「打开最近的文件」只在这些文件中查找。当前文件不列出：第一条是上一个文件，回车即可切回。
-        let recent_only = self.overlays.picker.recent_files();
         let active = self.editor.active().and_then(|d| d.path.as_deref());
         let tabs = (self.editor.documents.iter()).filter_map(|doc| doc.path.as_deref());
         let candidates: Vec<&Path> = match recent_only {
@@ -819,17 +832,13 @@ impl App {
             return;
         };
 
-        if self.overlays.picker.stale && self.overlays.picker.index.root() == Some(root.as_path()) {
-            self.picker_invalidate();
-        }
-
-        if !self
-            .overlays
-            .picker
-            .index
-            .covers(&root, &self.extra_folders())
+        if self.overlays.picker.stale
+            || !self
+                .overlays
+                .picker
+                .index
+                .covers(&root, &self.extra_folders())
         {
-            self.overlays.picker.index.cancel();
             self.build_index(&root);
         }
     }
@@ -913,7 +922,7 @@ impl App {
         }
     }
 
-    /// 上下移动选中项，`down` 为 `true` 时向下。命令面板的首尾两项可以互相跳转。
+    /// 上下移动选中项，`down` 为 `true` 时向下，首尾循环。
     pub(in crate::app) fn picker_move(&mut self, down: bool) {
         let len = self.overlays.picker.hits.len();
         if len == 0 {
@@ -922,17 +931,33 @@ impl App {
 
         let selected = self.overlays.picker.selected;
         self.overlays.picker.default = None;
-        self.overlays.picker.selected = if self.picker_lists_branches() {
-            self.branch_picker_step(down)
-        } else if self.picker_lists_commands() {
-            let step = if down { 1 } else { len - 1 };
-            (selected + step) % len
-        } else if down {
-            (selected + 1).min(len - 1)
+        let step = if down { 1 } else { len - 1 };
+        self.overlays.picker.selected = (selected + step) % len;
+
+        self.finish_picker_selection();
+    }
+
+    /// 按可见行数上下翻页移动选中项，`down` 为 `true` 时向下；停在首尾行，不循环。
+    pub(in crate::app) fn picker_page(&mut self, down: bool) {
+        let len = self.overlays.picker.hits.len();
+        if len == 0 {
+            return;
+        }
+
+        let selected = self.overlays.picker.selected;
+        let page = ((picker_span(self) / PICKER_ROW).floor() as usize).max(1);
+        self.overlays.picker.default = None;
+        self.overlays.picker.selected = if down {
+            (selected + page).min(len - 1)
         } else {
-            selected.saturating_sub(1)
+            selected.saturating_sub(page)
         };
 
+        self.finish_picker_selection();
+    }
+
+    /// 选中项变化后滚动到可见区、更新符号预览、预读远端目录并请求重绘。
+    fn finish_picker_selection(&mut self) {
         self.picker_reveal();
         if self.picker_lists_symbols() {
             self.symbols_preview();
@@ -989,6 +1014,7 @@ impl App {
             PickerMode::Languages => return self.language_picker_accept(),
             PickerMode::WslDistros => return self.wsl_picker_accept(),
             PickerMode::Python(_) => return self.python_picker_accept(),
+            PickerMode::TerminalDirs(_) => return self.terminal_dirs_accept(),
             PickerMode::Notices => return self.notice_history_accept(),
             PickerMode::Remote(_) => return self.remote_picker_accept(),
             PickerMode::Vim(_) => return self.vim_list_accept(),
@@ -1078,14 +1104,18 @@ impl App {
         if !self.workspace_watch_enabled() {
             return;
         }
+        // 首次建表前收到的失效通知也已覆盖。下一次键入不能把刚开始的遍历取消重做。
+        self.overlays.picker.stale = false;
         let extra = self.extra_folders();
         let Some(proxy) = self.link.proxy.clone() else {
+            self.overlays.picker.index.cancel();
             self.overlays.picker.index = FileIndex::collect_now_with(root, &extra);
             return;
         };
         if self.overlays.picker.index.covers(root, &extra) {
             self.overlays.picker.index.refresh();
         } else {
+            self.overlays.picker.index.cancel();
             self.overlays.picker.index = FileIndex::spawn_with(root, &extra, move || {
                 let _ = proxy.send_event(UserEvent::Indexed);
             });
@@ -1171,6 +1201,8 @@ pub(in crate::app) enum PickerMode {
     Snippets,
     /// Python 解释器。
     Python(crate::app::terminal::python::picker::PythonList),
+    /// 终端最近访问过的目录。
+    TerminalDirs(crate::app::terminal::TerminalDirs),
     /// 最近的提示。
     Notices,
     /// 远端主机和目录。
@@ -1269,6 +1301,14 @@ impl Picker {
         &mut self,
     ) -> Option<&mut crate::app::terminal::python::picker::PythonList> {
         if let PickerMode::Python(value) = &mut self.mode {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    /// 当前列出的终端最近目录。
+    pub(crate) fn terminal_dirs(&self) -> Option<&crate::app::terminal::TerminalDirs> {
+        if let PickerMode::TerminalDirs(value) = &self.mode {
             Some(value)
         } else {
             None
@@ -1442,34 +1482,5 @@ impl Default for Picker {
             places_in: None,
             places_out: None,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_typed_path_resolves_against_connected_host_and_displays_cleanly() {
-        let target = winc_backend::Target::new("router").unwrap();
-        let root = winc_backend::virtual_path(&target, b"/etc/config");
-
-        let resolved = remote_typed_path(&root, " /etc/dropbear/dropbear.conf ").unwrap();
-        assert_eq!(
-            resolved,
-            winc_backend::virtual_path(&target, b"/etc/dropbear/dropbear.conf")
-        );
-        assert!(remote_typed_path(&root, "dropbear.conf").is_none());
-        assert!(remote_typed_path(&root, "/etc/dropbear/").is_none());
-        assert!(remote_typed_path(&root, "/").is_none());
-        assert!(remote_typed_path(&root, "/etc/..").is_none());
-
-        let mut index = FileIndex::default();
-        let pos = index.outside(resolved.clone());
-        assert_eq!(
-            index.file(pos).map(|file| file.path),
-            Some("router:/etc/dropbear/dropbear.conf")
-        );
-        assert_eq!(index.absolute(pos), Some(resolved));
     }
 }

@@ -48,6 +48,8 @@ pub(super) enum Lane {
     Rename,
     /// 重命名时符号在文档内的其他出现。
     Highlights,
+    /// 光标停稳时符号在文档内的语义引用高亮。
+    DocumentHighlight,
     /// 选区所在的各层语法结构。
     Expand,
     /// 光标处的联动编辑范围。
@@ -131,6 +133,8 @@ pub(super) enum Feature {
         /// 负责重命名的服务器。
         server: ServerKey,
     },
+    /// 查询光标处符号在文档内的引用高亮。
+    DocumentHighlight,
     /// 查询各选区所在的语法结构，应答后扩大选区。
     ExpandSelection,
     /// 查询光标处的联动编辑范围，应答后交给文档同步修改。
@@ -158,6 +162,10 @@ pub(super) enum Feature {
         /// 发起请求时光标所在的名字。
         name: String,
     },
+    /// 查询代码框中名字的定义。
+    BoxDefinition,
+    /// 重命名代码框中的符号，附带发出请求时服务器已收到的各文档的版本。
+    BoxRename(Vec<(DocumentId, u64)>),
     /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
     SwitchSourceHeader,
     /// 代码插件经 `winc/lspRequest` 发出的请求，应答交还给该插件。
@@ -175,7 +183,9 @@ impl Feature {
     /// 返回用于取消同类请求的类别。互不替换的请求返回 `None`，以 [`Lane::Each`] 为键保存。
     fn lane(&self) -> Option<Lane> {
         let lane = match self {
-            Self::Navigate { .. } | Self::SwitchSourceHeader => Lane::Navigation,
+            Self::Navigate { .. } | Self::BoxDefinition | Self::SwitchSourceHeader => {
+                Lane::Navigation
+            }
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
@@ -191,8 +201,9 @@ impl Feature {
             Self::Actions(_) => Lane::Actions,
             Self::CardActions(..) => Lane::CardActions,
             Self::ResolveAction(_) => Lane::ResolveAction,
-            Self::PrepareRename | Self::Rename => Lane::Rename,
+            Self::PrepareRename | Self::Rename | Self::BoxRename(_) => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
+            Self::DocumentHighlight => Lane::DocumentHighlight,
             Self::ExpandSelection => Lane::Expand,
             Self::LinkedEditing => Lane::Linked,
             Self::SemanticFull => Lane::SemanticFull,
@@ -218,6 +229,7 @@ impl Feature {
                 | Self::Navigate { .. }
                 | Self::Symbols
                 | Self::Folding
+                | Self::DocumentHighlight
         )
     }
 
@@ -419,13 +431,21 @@ impl App {
         self.forget_lsp_inlays(id);
         self.forget_lsp_pulls(id);
         self.forget_symbols(id);
-        if self.editor.active().is_some_and(|doc| doc.id == id) || self.lsp.active == Some(id) {
+        if self.lsp.active == Some(id)
+            || (self
+                .editor
+                .active()
+                .into_iter()
+                .chain(self.typed_document()))
+            .any(|doc| doc.id == id)
+        {
             self.forget_detached_hover(id);
             self.lsp.signature = Default::default();
             self.lsp.actions = Default::default();
             self.lsp.card = Default::default();
             self.lsp.folding = Default::default();
             self.lsp.linked = Default::default();
+            self.lsp.highlights = Default::default();
             self.dismiss_lsp_completion();
             self.lsp.completion = Default::default();
             self.cancel_lsp_rename();
@@ -443,13 +463,14 @@ impl App {
             .chain(self.lsp_workspace_symbols_tick(now))
             .chain(self.navigation_tick(now))
             .min();
+        self.sync_code_boxes();
         // 就地重命名期间不查询悬停说明、补全等：临时修改不发给服务器。
         if self.lsp_renaming() {
             return manifest;
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
-        let (mut actions, mut semantic, mut symbols) = (false, false, false);
-        let (mut inlays, mut linked, mut folding) = (false, false, false);
+        let (mut actions, mut symbols) = (false, false);
+        let (mut inlays, mut linked, mut folding, mut highlights) = (false, false, false, false);
         self.lsp_find(|_, caps| {
             folding |= caps.interactive.folding;
             inlays |= caps.interactive.inlay_hints.is_some();
@@ -457,13 +478,25 @@ impl App {
             signature |= caps.interactive.signature.is_some();
             completion |= caps.completion.is_some();
             actions |= caps.interactive.code_actions;
-            semantic |= caps.interactive.semantic.is_some();
             symbols |= caps.interactive.symbols;
             linked |= caps.interactive.linked_editing;
+            highlights |= caps.interactive.highlights;
             None::<()>
         });
+        hover |= self.lsp.boxes.shown();
+        if let Some(id) = self.code_box_document() {
+            (signature, completion) = (false, false);
+            self.lsp_find_in(id, |_, caps| {
+                signature |= caps.interactive.signature.is_some();
+                completion |= caps.completion.is_some();
+                None::<()>
+            });
+        }
         if !linked && let Some(doc) = self.editor.active_mut() {
             doc.clear_linked();
+        }
+        if !highlights {
+            self.clear_document_highlights();
         }
         let completion_active = completion
             || self.snippet_completion_available()
@@ -484,7 +517,7 @@ impl App {
         let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
             .then(|| self.lsp_action_tick(now))
             .flatten();
-        let e = semantic.then(|| self.lsp_semantic_tick(now)).flatten();
+        let e = self.lsp_semantic_tick(now);
         let f = symbols.then(|| self.lsp_symbols_tick(now)).flatten();
         let h = (inlays && self.lsp_inlays_enabled())
             .then(|| self.lsp_inlay_tick(now))
@@ -493,6 +526,7 @@ impl App {
         let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
         let m = self.lsp_expand_tick(now);
         let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
+        let n = highlights.then(|| self.lsp_highlight_tick(now)).flatten();
         a.into_iter()
             .chain(b)
             .chain(c)
@@ -506,6 +540,7 @@ impl App {
             .chain(k)
             .chain(l)
             .chain(m)
+            .chain(n)
             .chain(manifest)
             .min()
     }
@@ -885,8 +920,7 @@ impl App {
             return;
         }
         if !self
-            .editor
-            .active()
+            .shown_document(pending.doc)
             .is_some_and(|doc| pending.accepts_result(self, doc))
         {
             return;
@@ -1021,6 +1055,15 @@ impl App {
                 self.lsp_rename_response(wake, pending.doc, edit);
                 return;
             }
+            Feature::BoxRename(synced) => {
+                match result {
+                    Ok(Response::Interactive(InteractiveResponse::Rename(Some(edit)))) => {
+                        self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Rename(synced));
+                    }
+                    _ => self.hint_at_name(t!("lsp-rename-unavailable")),
+                }
+                return;
+            }
             Feature::FormatTask { token, step } => {
                 self.lsp_format_task_answered(key, token, step, encoding, result);
                 return;
@@ -1062,10 +1105,9 @@ impl App {
             }
             return;
         }
-        if in_diff
+        if in_diff && !self.code_box_owner(pending.doc)
             || !self
-                .editor
-                .active()
+                .shown_document(pending.doc)
                 .is_some_and(|doc| pending.accepts_result(self, doc))
         {
             return;
@@ -1087,6 +1129,7 @@ impl App {
             | Feature::PullDiagnostics
             | Feature::Plugin { .. }
             | Feature::FormatTask { .. }
+            | Feature::BoxRename(_)
             | Feature::Rename => unreachable!(),
             Feature::PrepareRename => {
                 let target = match result {
@@ -1094,6 +1137,13 @@ impl App {
                     _ => None,
                 };
                 self.lsp_rename_target(key, encoding, target);
+            }
+            Feature::DocumentHighlight => {
+                let items = match result {
+                    Ok(Response::Interactive(InteractiveResponse::Highlights(items))) => items,
+                    _ => Vec::new(),
+                };
+                self.lsp_document_highlights_result(&pending, encoding, items);
             }
             Feature::ExpandSelection => self.lsp_expand_result(encoding, result),
             Feature::LinkedEditing => {
@@ -1143,6 +1193,10 @@ impl App {
                 if let Ok(Response::Hover(hover)) = result {
                     self.lsp_hover_result(wake, encoding, hover);
                 }
+            }
+
+            Feature::BoxDefinition => {
+                self.code_box_definition_result(pending.doc, wake, encoding, result);
             }
 
             Feature::SwitchSourceHeader => {

@@ -318,7 +318,7 @@ impl App {
     ///
     /// 在差异中时按光标所在的一侧查找（见 [`App::navigate_in_diff`]）。
     pub(in crate::app) fn go_to_definition(&mut self) {
-        if self.navigate_in_diff(false) {
+        if self.code_box_definition() || self.navigate_in_diff(false) {
             return;
         }
         if !self.lsp_definition(false) {
@@ -687,7 +687,7 @@ impl App {
                         line: m.line,
                         col: usages.map(|_| m.cols.start),
                         protocol_range: None,
-                        preview: m.preview.clone(),
+                        preview: winc_search::display_preview(&m.preview).into_owned(),
                         marks: name_in_preview(&m.preview, m.highlight.clone(), &name)
                             .into_iter()
                             .collect(),

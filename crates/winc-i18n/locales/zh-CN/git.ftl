@@ -195,6 +195,7 @@ git-question-server = 服务器
 git-question-origin = 来自远端
 git-question-account = 账户
 git-question-username = 用户名
+git-question-invalid-account = 用户名无效
 git-question-password = 密码
 git-question-remember = 记住密码
 git-question-remember-passphrase = 记住口令
@@ -303,6 +304,9 @@ git-log-show-branches = 显示分支面板
 git-log-hide-branches = 隐藏分支面板
 git-log-show-details = 显示提交详情
 git-log-hide-details = 隐藏提交详情
+git-log-show-commit-info = 显示提交信息
+git-log-hide-commit-info = 隐藏提交信息
+git-log-commit-info = 提交信息
 git-log-view-options = 视图与列选项
 git-log-first-parent = 仅第一父提交
 git-log-expand-branches = 全部展开分支
@@ -337,18 +341,8 @@ git-compare-forked = 自 { $commit } 分叉以来
 git-compare-branches-unchanged = 分叉以来没有改动
 git-compare-swap = 交换两方
 git-compare-no-fork = 找不到两个分支的分叉点
-git-log-hint-select-file = 选择文件
-git-log-hint-open-diff = 打开差异
-git-log-hint-return = 返回
-git-log-hint-file-list = 文件列表
 git-log-hint-exit-compare = 退出比较
 git-log-hint-exit-multi = 退出多选
-git-log-hint-click = 单击
-git-log-hint-view-commit = 查看单个提交
-git-log-hint-double-click = 双击
-git-log-hint-cmd-click = { $key } 单击
-git-log-hint-multi-select = 多选
-git-log-hint-go-back = 后退
 
 ## 提交时间
 
@@ -676,9 +670,9 @@ git-disk-conflict-took-disk-key = 「{ $name }」已改用磁盘上的版本，�
 git-disk-conflict-took-disk = 「{ $name }」已改用磁盘上的版本，撤销可恢复未保存的修改
 git-disk-conflict-reloaded = 已重新加载「{ $name }」，未保存的修改已放弃
 git-disk-conflict-overwrite = 覆盖
-git-disk-conflict-modified = 「{ $name }」已被其他程序修改
+git-disk-conflict-modified = 请核对「{ $name }」的磁盘版本
 git-disk-conflict-modified-detail = 保存将以本窗口中的内容覆盖磁盘上的版本，建议先比较两者的差异。
-git-disk-conflict-choose-first = 「{ $name }」已被其他程序修改，请先在右上角的冲突提示中选择要保留的版本
+git-disk-conflict-choose-first = 请先在右上角的冲突提示中选择要保留的「{ $name }」版本
 
 ## 新建分支、新建工作树的对话框
 

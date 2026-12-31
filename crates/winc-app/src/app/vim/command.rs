@@ -226,6 +226,7 @@ impl App {
         if let Prompt::Search { forward } = prompt
             && self.config.vim_find_bar == Some(true)
             && self.config.vim_helix != Some(true)
+            && self.vim_prompt_home() == Focus::Editor
             && self.vim_open_find(forward)
         {
             return;
@@ -310,6 +311,11 @@ impl App {
             return false;
         };
         let ctrl = self.pointer.modifiers.control_key();
+        let alt = self.pointer.modifiers.alt_key();
+        let super_key = self.pointer.modifiers.super_key();
+        let shift = self.pointer.modifiers.shift_key();
+        let plain_ctrl = ctrl && !alt && !super_key && !shift;
+        let no_mod = !ctrl && !alt && !super_key && !shift;
         let mut remote = None;
         let handled = if std::mem::take(&mut line.register) {
             let name = base.chars().next().filter(|_| base.chars().count() == 1);
@@ -317,18 +323,29 @@ impl App {
                 self.edit_field(|field| field.insert(&text));
             }
             true
-        } else if ctrl && base == "r" {
+        } else if plain_ctrl && base == "r" {
             line.register = true;
+            true
+        } else if plain_ctrl && base == "w" {
+            line.recall = None;
+            line.completion = None;
+            line.listing = None;
+            self.edit_field(|field| field.delete(crate::field::Unit::Word, false));
             true
         } else {
             match key {
-                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if no_mod => {
                     let older = *key == Key::Named(NamedKey::ArrowUp);
                     self.vim_recall(&mut line, older);
                     true
                 }
-                Key::Named(NamedKey::Tab) if self.bars.prompt_kind == PromptKind::VimCommand => {
-                    remote = self.vim_complete(&mut line, self.pointer.modifiers.shift_key());
+                Key::Named(NamedKey::Tab)
+                    if self.bars.prompt_kind == PromptKind::VimCommand
+                        && !ctrl
+                        && !alt
+                        && !super_key =>
+                {
+                    remote = self.vim_complete(&mut line, shift);
                     true
                 }
                 // 单独的修饰键不打断翻阅与补全。
@@ -531,6 +548,9 @@ impl App {
         if self.code_refuses_vim(&command) {
             return;
         }
+        if self.vim_field_refuses(&command) {
+            return self.flash(t!("editor-vim-unsupported"));
+        }
         let active = self.editor.active().map(|doc| doc.id);
         match command {
             AppCommand::Write { path: None, .. } => self.vim_save(),
@@ -560,11 +580,11 @@ impl App {
                     _ => {}
                 }
             }
-            AppCommand::QuitAll { write, .. } => {
+            AppCommand::QuitAll { write, force } => {
                 if write {
                     self.vim_save_all();
                 }
-                self.request_close_window();
+                self.close_window(force && !write);
             }
             AppCommand::Edit {
                 path: Some(path), ..
@@ -616,7 +636,7 @@ impl App {
             AppCommand::Help => self.vim_show_help(),
             AppCommand::Run(name) => {
                 let action = named_action(&name);
-                if !action.is_some_and(|action| self.run_action(action)) {
+                if !action.is_some_and(|action| self.vim_run_named(action)) {
                     self.flash(t!("editor-vim-unsupported"));
                 }
             }
@@ -663,33 +683,36 @@ impl App {
         if doc.path.is_none() {
             if remote {
                 let at = to.clone();
+                let session = winc_backend::remote::Session::for_path(&at);
                 let find = move || {
-                    (
-                        winc_backend::fs::metadata(&at).ok(),
-                        editorconfig::lookup(&at),
-                    )
+                    let session = session?;
+                    let found = session.metadata_if_exists(&at)?;
+                    Ok((session, found, editorconfig::lookup(&at)))
                 };
-                self.file_work(&to.clone(), find, move |app, (found, config)| {
-                    app.save_to_remote(id, to, found.as_ref(), config);
+                self.file_work(&to.clone(), find, move |app, result| match result {
+                    Ok((session, found, config)) => {
+                        app.save_to_remote(id, to, session, found.as_ref(), config);
+                    }
+                    Err(error) => app.save_failed(id, &winc_editor::display_name(&to), &error),
                 });
             } else {
                 self.save_document(id, Some(to));
             }
             return;
         }
+        // 有路径的文档直接写副本，也不能绕过另存为对其他标签未保存内容的保护。
+        if let Err(message) = self.other_save_target(id, Some(&to)) {
+            self.notify(NoticeKind::Error, message);
+            return;
+        }
         if remote {
-            let write = match doc.copy_job() {
+            let write = match doc.copy_job(to.clone()) {
                 Ok(write) => write,
                 Err(error) => return self.vim_copy_written(to, Err(error)),
             };
-            let at = to.clone();
-            self.file_work(
-                &to.clone(),
-                move || write(&at),
-                move |app, written| {
-                    app.vim_copy_written(to, written);
-                },
-            );
+            self.file_work(&to.clone(), write, move |app, written| {
+                app.vim_copy_written(to, written);
+            });
             return;
         }
         let private = self.is_user_config(&to);
@@ -1142,11 +1165,11 @@ impl App {
         state.map_deadline = Some(Instant::now() + Duration::from_millis(u64::from(wait)));
     }
 
-    /// 等待插入映射后续按键的文档。
+    /// 等待插入映射后续按键的文档，或代码框所在的页面。
     pub(in crate::app) fn vim_insert_prefix_doc(&self) -> Option<DocumentId> {
         let state = self.vim.as_ref()?;
-        state
-            .doc
+        let side = state.side.as_deref().map(|held| held.tab);
+        (side.or(state.doc))
             .filter(|_| state.vim.mode() == Mode::Insert && state.vim.awaits_mapping())
     }
 

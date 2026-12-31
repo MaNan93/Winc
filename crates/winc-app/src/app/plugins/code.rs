@@ -13,6 +13,7 @@ pub(super) mod base64;
 mod buffers;
 mod colors;
 mod commands;
+mod commit;
 pub(in crate::app) mod completion;
 mod decorations;
 mod diagnostics;
@@ -364,6 +365,12 @@ impl Process {
         self.interaction
             .take_if(|at| *at <= received)
             .is_some_and(|at| at.elapsed() <= INTERACTION_WINDOW)
+    }
+
+    /// 收到消息之前是否有仍在有效时间内的操作，不取用它。
+    fn has_interaction(&self, received: Instant) -> bool {
+        self.interaction
+            .is_some_and(|at| at <= received && at.elapsed() <= INTERACTION_WINDOW)
     }
 
     /// 已入队的协议消息可能还在等待窗口处理唤醒事件。
@@ -961,10 +968,11 @@ impl App {
 
     /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
+        let folders = self.extra_folders();
         let code = &mut self.plugins.as_mut()?.code;
         if !code.running.contains_key(plugin) {
             code.begin(
-                (self.editor.root(), Vec::new()),
+                (self.editor.root(), folders),
                 plugin,
                 Process::new(Instant::now()),
             );

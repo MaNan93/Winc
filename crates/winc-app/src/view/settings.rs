@@ -23,9 +23,8 @@ use title::draw_setting_title;
 use winc_config::ThemeChoice;
 use winc_i18n::t;
 use winc_layout::{
-    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment,
+    ActionButton, ProductParts, Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage,
+    SettingsPart, StepperParts, THEME_CHOICES, setting_text_column, settings_thumb, theme_segment,
 };
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -464,17 +463,7 @@ fn draw_row(
     if plugins::draw_plugin_row(app, frame, row, clip) {
         return None;
     }
-    let indent = if searching
-        && matches!(
-            row.setting,
-            Setting::PluginValue(.., winc_layout::SettingsPage::Plugins)
-        ) {
-        PLUGIN_SETTING_INDENT
-    } else {
-        0.0
-    };
-    let x = row.row.x + SETTINGS_INSET + indent;
-    let room = (winc_layout::description_room(row.row, row.control) - indent).max(0.0);
+    let (x, room) = setting_text_column(row.setting, row.row, row.control, searching);
     let text_line = |line: Rect| Rect::new(x, line.y, room, line.h);
     match row.setting.control() {
         // 主题和产品预览铺满整行，标题由组名给出。
@@ -506,10 +495,7 @@ fn draw_row(
                 }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
-                    let text = app.settings.listed.plugin_value(setting).map_or_else(
-                        || app.settings.listed.description(setting).unwrap_or_default(),
-                        |value| Cow::Borrowed(&value.description),
-                    );
+                    let text = app.settings.listed.description(setting).unwrap_or_default();
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(Font::ui(size), s);
                     let lines = winc_layout::description_lines(setting, &text, room, &mut measure);
@@ -1134,9 +1120,23 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         frame.rect_clipped(rect, RADIUS_ROW, p.hover, clip);
     }
 
-    // 未设置时显示的「系统默认」「跟随编辑器」是菜单中的一项，与其他取值同色。
+    // 有效的真实默认值（「系统默认」「\\」及插件非空 `default`）保持 `text_muted`；
+    // 纯占位提示和未设置提示使用 `text_dim`，与编辑态占位文本一致。
+    let is_placeholder = configured.is_none()
+        && matches!(
+            row.setting,
+            Setting::PluginValue(..)
+                | Setting::GithubToken
+                | Setting::AiApiKey
+                | Setting::AiModel
+                | Setting::AiReasoningEffort
+        );
     let text = configured.map_or(Cow::Borrowed(placeholder), Cow::Owned);
-    let color = p.text_muted;
+    let color = if is_placeholder {
+        p.text_dim
+    } else {
+        p.text_muted
+    };
     let size = app.fonts.ui;
     // 字体列表只写第一个字体，其后的后备字体以淡色的「+N」计数；字体名放不下时截去末尾，文件
     // 路径从中间截短以保留文件名。
@@ -1159,8 +1159,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ellipsize(frame, main, size, room)
     };
     let w = frame.measure(Font::ui(size), &main) + more_w;
-    // 没有下拉按钮时文字的右缘与组内分隔线的右端对齐。
-    let (right, area) = if font {
+    // 没有下拉或浏览按钮时文字的右缘与组内分隔线的右端对齐。
+    let (right, area) = if font || browse {
         (area.right(), area)
     } else {
         (rect.right() - SETTINGS_GLYPH_PAD, rect)

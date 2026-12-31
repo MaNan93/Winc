@@ -473,27 +473,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     } else if searching && total == 0 {
         (t!("workspace-search-searching").to_owned(), p.text_dim)
     } else {
-        // 截断了、有行因正则回溯过多而放弃查找，或远端没能搜完：计数是下限。
-        let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
-            "+"
-        } else {
-            ""
-        };
-        let text = if searching {
-            t!(
-                "workspace-search-summary-searching",
-                files = files,
-                total = total,
-                more = more
-            )
-        } else {
-            t!(
-                "workspace-search-summary",
-                files = files,
-                total = total,
-                more = more
-            )
-        };
+        let text = crate::app::GlobalSearch::summary(engine, files, total, searching);
         // 没有语义引用能力时按名字搜索，结果中也可能包含同名的其他符号。
         let text = if g.saved_options.is_some() {
             t!("workspace-search-text-matches", summary = text.as_str())
@@ -528,6 +508,16 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             (area, sidebar_span(app)),
             t!("workspace-search-remote-failed"),
             Some(t!("workspace-search-remote-failed-hint")),
+        );
+        return;
+    }
+    if app.no_search_results() && app.panels.global.engine.skipped_files() {
+        draw_empty_state(
+            app,
+            frame,
+            (area, sidebar_span(app)),
+            t!("workspace-search-skipped-files"),
+            None,
         );
         return;
     }
@@ -827,23 +817,27 @@ fn draw_match_row(
         app.panels
             .global
             .cached_preview()
-            .map(|r| r.apply(preview, highlight.clone()))
+            .and_then(|r| r.apply(preview, highlight.clone()))
     } else {
         None
     };
 
     let x0 = row.x + PANEL_TEXT;
-    let (before, matched, after) = (
+    // 在原文中展开分组后再处理制表符，不改变高亮的字节位置。
+    let [before, matched, after] = [
         &preview[..highlight.start],
         &preview[highlight.clone()],
         &preview[highlight.end..],
-    );
+    ]
+    .map(winc_search::display_preview);
+    let (before, matched, after) = (before.as_ref(), matched.as_ref(), after.as_ref());
 
     // 匹配位置离行首太远、整段放不下时，匹配之前的文本从左侧截去并换成「…」，使匹配的文本完整露出。
     let room = right - x0;
     let before_w = frame.measure(Font::ui(app.fonts.ui), before);
     let matched_w = frame.measure(Font::ui(app.fonts.ui), matched);
     // 展开替换时，替换后的文本也要露出来，因此计入宽度。
+    let replaced = replaced.as_deref().map(winc_search::display_preview);
     let replaced_w = replaced
         .as_deref()
         .map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);

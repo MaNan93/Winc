@@ -38,7 +38,7 @@ impl App {
             }
             MenuTarget::PageImage(..) => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
             MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
-            MenuTarget::PageSelect(_, _, options, groups, _) => {
+            MenuTarget::PageSelect(_, _, options, groups, ..) => {
                 targets::page_grouped_options(options.len(), groups.as_deref())
             }
             MenuTarget::PluginNotes(menu) => menu.entries(),
@@ -328,7 +328,7 @@ impl App {
                     return;
                 };
                 if let Some(view) = doc.hex.as_deref() {
-                    break 'editor hex_menu(view.size() > 0);
+                    break 'editor hex_menu(view.size() > 0, view.paged());
                 }
                 // 三栏合并/审阅的左右只读栏：只给「复制」和该栏的「逐行追溯」，不混入编辑区命令。
                 if let Some(part) = self
@@ -364,18 +364,12 @@ impl App {
                     let toggle = MenuEntry::Item(MenuCommand::ToggleBreakpoint, true);
                     menu.insert(at + 1, toggle);
                 }
-                // 光标在链接上时第一项是「打开链接」；指向本地文件时附带路径复制、默认应用打开和定位项。
                 if let Some(link) = self.link_at_caret() {
-                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
-                    if let Some(path) = link
+                    let path = link
                         .url
                         .as_deref()
-                        .and_then(|url| self.resolve_link_path(url))
-                    {
-                        top.extend(self.local_file_link_menu(&path));
-                    }
-                    top.push(MenuEntry::Separator);
-                    menu.splice(0..0, top);
+                        .and_then(|url| self.resolve_link_path(url));
+                    menu.splice(0..0, self.open_link_menu(path.as_deref(), false));
                 }
                 let lsp = self.lsp_menu(*id, false);
                 if !lsp.is_empty() {
@@ -552,7 +546,7 @@ impl App {
             MenuTarget::SectionHeader => vec![MenuEntry::Item(MenuCommand::ToggleOutline, true)],
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
-            MenuTarget::TerminalTab(id, _) => vec![
+            MenuTarget::TerminalTab(id, _) => [
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(
                     MenuCommand::SplitTerminal(None),
@@ -576,12 +570,17 @@ impl App {
                 ),
                 MenuEntry::Item(MenuCommand::MoveTerminalToEditor, true),
                 MenuEntry::Separator,
+            ]
+            .into_iter()
+            .chain(self.terminal_keeps_running(*id).map(keep_terminal_entry))
+            .chain([
                 MenuEntry::Item(MenuCommand::CloseTerminal, true),
                 MenuEntry::Item(
                     MenuCommand::CloseOtherTerminals,
                     self.terminal.tabs.len() > 1,
                 ),
-            ],
+            ])
+            .collect(),
             MenuTarget::Terminal(_, block, link) => {
                 let Some(tab) = self.terminal.tab() else {
                     return;
@@ -632,19 +631,8 @@ impl App {
                     }
                 }
                 if let Some(link) = link {
-                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
-                    match link {
-                        crate::app::terminal::link::Target::Url(_) => {
-                            top.push(MenuEntry::Item(MenuCommand::CopyLinkUrl, true));
-                        }
-                        crate::app::terminal::link::Target::File { path, .. }
-                        | crate::app::terminal::link::Target::Problem { path, .. } => {
-                            let path = self.editor.document_path(path);
-                            top.extend(self.local_file_link_menu(&path));
-                        }
-                    }
-                    top.push(MenuEntry::Separator);
-                    menu.splice(0..0, top);
+                    let path = self.terminal_link_path(link);
+                    menu.splice(0..0, self.open_link_menu(path.as_deref(), true));
                 }
                 menu
             }
@@ -720,6 +708,9 @@ impl App {
                         MenuEntry::Item(MenuCommand::RenameTerminal, true),
                         MenuEntry::Item(MenuCommand::MoveTerminalToPanel, true),
                     ]);
+                    menu.extend(
+                        (self.editor_terminal_keeps_running(doc.id)).map(keep_terminal_entry),
+                    );
                 }
                 if doc.can_lock() && doc.shows_text() {
                     let command = MenuCommand::ReadOnly(!doc.is_locked());
@@ -760,21 +751,7 @@ impl App {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
                 };
-                // 十六进制视图没有文本，按文件的大小判断是不是大文件。
-                let large = doc.is_large()
-                    || (doc.hex.as_deref()).is_some_and(|v| v.size() > winc_editor::LARGE_FILE);
-                // 「Unicode 转义」只用于 `.properties` 文件。
-                let properties = (doc.path.as_deref())
-                    .and_then(std::path::Path::extension)
-                    .is_some_and(|e| e.eq_ignore_ascii_case("properties"));
-                let reopen = |encoding| {
-                    doc.path.is_some()
-                        && (!large || winc_editor::encoding::large_reopen_encoding(encoding))
-                };
-                let hex = doc.path.is_some() && doc.hex.is_none();
-                encoding_menu(properties, reopen, hex, |encoding| {
-                    doc.hex.is_none() && doc.encoding.writable() && doc.can_save_with(encoding)
-                })
+                encoding_menu(doc)
             }
             MenuTarget::Language(id) => {
                 let Some(doc) = self.editor.document(*id) else {
@@ -1183,6 +1160,20 @@ impl App {
                 }
                 menu
             }
+            MenuTarget::CommitText { link, copy } => {
+                let mut menu = Vec::new();
+                if link.is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::OpenLink, true));
+                    menu.push(MenuEntry::Item(MenuCommand::CopyLinkUrl, true));
+                }
+                if link.is_some() && copy.is_some() {
+                    menu.push(MenuEntry::Separator);
+                }
+                if copy.is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::Copy, true));
+                }
+                menu
+            }
             MenuTarget::LogCommit(oid) | MenuTarget::HistoryCommit(oid) => {
                 let in_log = matches!(target, MenuTarget::LogCommit(_));
                 let commit = self.log_commit(oid, in_log);
@@ -1411,8 +1402,12 @@ impl App {
             }
             _ => None,
         };
-        // 日期菜单和其余日志筛选面板一样在窗口内绘制。
-        let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        // 日期菜单和其余日志筛选面板一样在窗口内绘制。系统菜单不能预先选中一项，代码操作因此也在
+        // 窗口内绘制。
+        let in_window = matches!(
+            target,
+            MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate | MenuTarget::LspActions
+        );
         // 右键不一定移动焦点，菜单关闭后不能继续等待之前组合键的第二段。
         self.cancel_chord();
         self.overlays.context_menu = Some(ContextMenu {
@@ -1438,6 +1433,9 @@ impl App {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
                 popup.above = above;
+                if matches!(menu.target, MenuTarget::LspActions) {
+                    popup.select_first();
+                }
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();
@@ -1480,34 +1478,9 @@ impl App {
             }
         }
     }
+}
 
-    /// 生成运行配置菜单项（按目录分组并以分隔线隔开，末尾附编辑/初始化入口），供下拉菜单与「⋯ → 运行」复用。
-    fn run_config_menu_entries(&self, edit_cmd: MenuCommand) -> Vec<MenuEntry> {
-        let mut entries = Vec::new();
-        for (i, entry) in self.run.list.iter().enumerate() {
-            if i > 0 && self.run.list[i - 1].folder != entry.folder {
-                entries.push(MenuEntry::Separator);
-            }
-            entries.push(MenuEntry::Item(MenuCommand::RunSelect(i), true));
-        }
-        entries.push(MenuEntry::Separator);
-        entries.push(MenuEntry::Item(edit_cmd, true));
-        entries
-    }
-
-    /// 生成终端可选 Shell 与 SSH 终端菜单项，供右键「+」与「⋯ → 选择 Shell」复用。
-    fn terminal_shell_menu_entries(&self) -> Vec<MenuEntry> {
-        let shells = self.terminal_menu_shells().len();
-        let mut entries: Vec<_> = (0..shells)
-            .filter(|_| shells > 1)
-            .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
-            .collect();
-        if self.remote_enabled() {
-            if !entries.is_empty() {
-                entries.push(MenuEntry::Separator);
-            }
-            entries.push(MenuEntry::Item(MenuCommand::NewSshTerminal, true));
-        }
-        entries
-    }
+/// 终端标签菜单中切换关闭工作区后是否保持运行的一项，`on` 是当前的设置。
+fn keep_terminal_entry(on: bool) -> MenuEntry {
+    MenuEntry::Item(MenuCommand::KeepTerminal(!on), true)
 }

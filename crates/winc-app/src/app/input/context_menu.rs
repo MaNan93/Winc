@@ -233,6 +233,8 @@ pub enum MenuCommand {
     GroupFolder(usize, usize),
     /// 用系统为该类文件设置的默认应用打开；目录在系统文件管理器中打开。
     OpenWithDefaultApp,
+    /// 从文件树按页查看远端文件，不先以文本打开。
+    BrowseRemoteText,
     /// 在系统文件管理器中显示。
     Reveal,
     OpenInTerminal,
@@ -926,6 +928,8 @@ pub enum MenuCommand {
     MoveTerminalToPanel,
     /// 终端标签：改名字。
     RenameTerminal,
+    /// 终端标签：关闭工作区后保持运行，或者不再保持运行。
+    KeepTerminal(bool),
     CloseTerminal,
     /// 终端标签：关闭其他终端标签。
     CloseOtherTerminals,
@@ -975,6 +979,18 @@ const LINE_ENDINGS: [LineEnding; 3] = [LineEnding::Lf, LineEnding::CrLf, LineEnd
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl MenuCommand {
+    /// 编辑器、Markdown 预览和终端中的文件链接共用的操作。
+    fn acts_on_link_path(self) -> bool {
+        matches!(
+            self,
+            Self::CopyPath
+                | Self::CopyRelativePath
+                | Self::OpenWithDefaultApp
+                | Self::Reveal
+                | Self::RevealInTree
+        )
+    }
+
     /// 是否由插件模块执行：插件贡献的菜单命令和片段的自定义。
     pub fn runs_in_plugins(self) -> bool {
         matches!(
@@ -1289,6 +1305,31 @@ impl App {
         menu
     }
 
+    /// 菜单显示和执行时都按编辑器的工作区解析终端中的文件链接。
+    fn terminal_link_path(&self, link: &crate::app::terminal::link::Target) -> Option<PathBuf> {
+        use crate::app::terminal::link::Target;
+        match link {
+            Target::Url(_) => None,
+            Target::File { path, .. } | Target::Problem { path, .. } => {
+                Some(self.editor.document_path(path))
+            }
+        }
+    }
+
+    /// 编辑器和终端的链接操作置于菜单顶部。仅终端中的网址提供复制地址。
+    fn open_link_menu(&self, path: Option<&Path>, copy_url: bool) -> Vec<MenuEntry> {
+        use MenuEntry::{Item, Separator};
+
+        let mut entries = vec![Item(MenuCommand::OpenLink, true)];
+        if let Some(path) = path {
+            entries.extend(self.local_file_link_menu(path));
+        } else if copy_url {
+            entries.push(Item(MenuCommand::CopyLinkUrl, true));
+        }
+        entries.push(Separator);
+        entries
+    }
+
     /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。
     fn markdown_link_menu_for(&self, link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
         let file_entries = link
@@ -1312,5 +1353,35 @@ impl App {
             .as_ref()
             .is_some_and(|ws| ws.folder_of(path).is_some());
         local_file_link_entries(exists, remote, in_workspace)
+    }
+
+    /// 下拉菜单和「⋯ → 运行」共用的运行配置项，按目录分组，末尾附编辑或初始化入口。
+    fn run_config_menu_entries(&self, edit_cmd: MenuCommand) -> Vec<MenuEntry> {
+        let mut entries = Vec::new();
+        for (i, entry) in self.run.list.iter().enumerate() {
+            if i > 0 && self.run.list[i - 1].folder != entry.folder {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.push(MenuEntry::Item(MenuCommand::RunSelect(i), true));
+        }
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Item(edit_cmd, true));
+        entries
+    }
+
+    /// 右键「+」和「⋯ → 选择 Shell」共用的 Shell 与 SSH 终端菜单项。
+    fn terminal_shell_menu_entries(&self) -> Vec<MenuEntry> {
+        let shells = self.terminal_menu_shells().len();
+        let mut entries: Vec<_> = (0..shells)
+            .filter(|_| shells > 1)
+            .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
+            .collect();
+        if self.remote_enabled() {
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.push(MenuEntry::Item(MenuCommand::NewSshTerminal, true));
+        }
+        entries
     }
 }

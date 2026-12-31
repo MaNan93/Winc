@@ -66,10 +66,14 @@ pub(crate) struct RunEntry {
     pub install: Option<Arc<winc_config::plugin::Server>>,
     /// 插件命令的完整标识，项目配置没有该标识。
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
+    /// 插件编译或监视的 LaTeX 主文件，命令展开后仍按文件区分不同预览。
+    pub(in crate::app) latex_root: Option<Arc<Path>>,
     /// 由调试模块启动，与同名的项目配置区分。
     pub debug: bool,
     /// 由代码插件经 `winc/openTerminal` 打开，不是任何运行配置，也不能再次运行。
     pub code: bool,
+    /// 由代码插件管理的终端，值为插件的标识，见 `terminal/managed.rs`。
+    pub managed: Option<String>,
     /// 本次运行确认的环境文件快照。交给终端后不随标签保留。
     pub(in crate::app) file_env: Option<Arc<env::FileEnv>>,
 }
@@ -82,8 +86,10 @@ impl RunEntry {
             detected: false,
             install: None,
             plugin: None,
+            latex_root: None,
             debug: false,
             code: false,
+            managed: None,
             file_env: None,
         }
     }
@@ -368,7 +374,7 @@ impl RunStart {
 
 /// 运行命令行用的 shell 属于哪一类：决定启动参数和引号规则。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ShellKind {
+pub(super) enum ShellKind {
     Posix,
     /// fish：单引号内的 `\` 和 `'` 前要加 `\`。
     Fish,
@@ -381,7 +387,7 @@ enum ShellKind {
 }
 
 /// 按程序名判断 shell 的类别，不认识的按 POSIX shell 处理。
-fn shell_kind(program: &[u8]) -> ShellKind {
+pub(super) fn shell_kind(program: &[u8]) -> ShellKind {
     let program = String::from_utf8_lossy(program).to_ascii_lowercase();
     let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
     match name.strip_suffix(".exe").unwrap_or(name) {
@@ -399,7 +405,7 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 /// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
 /// 之后不再解析。旧版本会改变的参数另有写法，见 [`powershell_native`]。以 `=` 开头的参数也加引号，
 /// zsh 会把未加引号的 `=name` 换成程序的路径。
-fn quote(arg: &str, kind: ShellKind) -> String {
+pub(super) fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
     if kind != ShellKind::PowerShell
         && !arg.is_empty()
@@ -614,7 +620,7 @@ fn run_launch_mode(
     let dir = os_bytes(dir.as_os_str());
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
     let shell = shell.filter(|_| default_shell_applies(&dir, windows));
-    let mut launch = launch(shell, dir, windows, Integration::Off);
+    let mut launch = launch(shell, dir, windows, Integration::Off, false);
     let kind = launch_kind(&launch, windows);
     let line = command_line(config, kind);
     let args: Vec<String> = match kind {
@@ -696,7 +702,7 @@ fn run_launch_mode(
     (launch, env)
 }
 
-fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
+pub(in crate::app) fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
     config
         .cwd
         .as_ref()
@@ -1184,6 +1190,7 @@ impl App {
         let banner = banner(shown, kind.unwrap_or(launch_kind(&launch, cfg!(windows))));
         let label = self.run.label(&entry);
         let replaces = old.map(|(_, id, _)| id);
+        self.preview.latex.plugin_run(&entry);
         self.terminal.run_queue.push(RunStart {
             entry,
             launch,
@@ -1433,6 +1440,7 @@ impl App {
             return;
         };
         let Some(run) = &tab.run else { return };
+        self.preview.latex.plugin_run(run);
         if !seen {
             tab.unseen = Some(code != 0);
         }

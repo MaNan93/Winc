@@ -14,7 +14,7 @@ jobs:
     # Only this upstream merge and explicit manual runs may publish.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == '658f394c1952533cc2147fbc09f070c5e6b548db')
+      (github.event_name == 'workflow_dispatch' || github.event.before == '4b024606878ad570d191dba526662df77b1b6f1d')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
@@ -30,6 +30,14 @@ jobs:
           [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           echo "version=${version}m" >> "$GITHUB_OUTPUT"
           bash .github/scripts/fork-notes.sh "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+  vim-tests:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p winc-vim --test engine
   linux:
     needs: prepare
     runs-on: ubuntu-24.04
