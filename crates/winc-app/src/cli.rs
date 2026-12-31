@@ -63,6 +63,12 @@ pub struct Merge {
     pub result: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionOutput {
+    Short,
+    Full,
+}
+
 /// 解析后的命令行参数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Args {
@@ -80,8 +86,8 @@ pub struct Args {
     pub stdin: bool,
     /// 是否只显示用法（`-h`、`--help`）。
     pub help: bool,
-    /// 是否只显示版本号（`-v`、`--version`）。
-    pub version: bool,
+    /// -v 只显示版本号，--version 还显示构建信息。
+    pub version: Option<VersionOutput>,
     /// `-n`、`--new-instance`：不交给正在运行的 winc，由当前进程新建实例；也不接收之后启动的
     /// winc 交来的目录和文件。
     pub new_instance: bool,
@@ -194,8 +200,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     parsed.help = true;
                     return Ok(parsed);
                 }
-                Some("-v" | "--version") => {
-                    parsed.version = true;
+                Some("-v") => {
+                    parsed.version = Some(VersionOutput::Short);
+                    return Ok(parsed);
+                }
+                Some("--version") => {
+                    parsed.version = Some(VersionOutput::Full);
                     return Ok(parsed);
                 }
                 Some(flag) if flag.starts_with('-') => {

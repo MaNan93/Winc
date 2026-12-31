@@ -41,5 +41,12 @@ if [[ -n $(find "$app/usr/lib" -name 'libwayland*' -print -quit) ]]; then
   exit 1
 fi
 bash release/linux/verify-baseline.sh "$app/usr/bin/winc" "$app/usr/bin/winc-pty"
-test "$("$app/AppRun" --version)" = "winc $version"
+if [[ -n ${WINC_FORK_VERSION:-} ]]; then
+  test "$("$app/AppRun" -v)" = "$WINC_FORK_VERSION"
+  expected=$(printf 'Winc %s\nCommit:    %s\nUpstream:  %s\nBuilt:     %s\nPlatform:  linux-x64' \
+    "$WINC_FORK_VERSION" "$WINC_FORK_COMMIT" "$WINC_FORK_UPSTREAM" "$WINC_FORK_BUILT")
+  test "$("$app/AppRun" --version)" = "$expected"
+else
+  test "$("$app/AppRun" --version)" = "winc $version"
+fi
 echo "$image"

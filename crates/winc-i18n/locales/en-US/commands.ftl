@@ -457,7 +457,8 @@ cmd-cli-usage =
       -w, --wait            Exit after all of the files’ tabs are closed (e.g. git config core.editor "winc -w")
       -n, --new-instance    Start a separate process instead of handing off to the running Winc
       -h, --help            Show this help
-      -v, --version         Show the version
+      -v                    Show the version
+      --version             Show version and build details
 cmd-cli-unknown-option = Unrecognized option “{ $flag }”
 cmd-cli-bad-link = Can’t open the link “{ $link }”: expected winc://file/ followed by an absolute path
 cmd-cli-bad-ssh = Can’t open “{ $link }”: expected ssh://[user@]host[:port]/absolute-path

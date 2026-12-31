@@ -126,8 +126,29 @@ pub fn run() {
             println!("{}", cli::usage());
             return;
         }
-        Ok(args) if args.version => {
-            println!("winc {}", winc_version::VERSION);
+        Ok(args) if args.version.is_some() => {
+            let version = option_env!("WINC_FORK_VERSION").unwrap_or(winc_version::VERSION);
+            if args.version == Some(cli::VersionOutput::Short) {
+                println!("{version}");
+            } else if let (Some(commit), Some(upstream), Some(built)) = (
+                option_env!("WINC_FORK_COMMIT"),
+                option_env!("WINC_FORK_UPSTREAM"),
+                option_env!("WINC_FORK_BUILT"),
+            ) {
+                let os = std::env::consts::OS;
+                let arch = match std::env::consts::ARCH {
+                    "x86_64" => "x64",
+                    "aarch64" => "arm64",
+                    other => other,
+                };
+                println!("Winc {version}");
+                println!("Commit:    {commit}");
+                println!("Upstream:  {upstream}");
+                println!("Built:     {built}");
+                println!("Platform:  {os}-{arch}");
+            } else {
+                println!("winc {version}");
+            }
             return;
         }
         Ok(args) => args,

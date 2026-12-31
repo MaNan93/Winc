@@ -457,7 +457,8 @@ cmd-cli-usage =
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）
       -n, --new-instance    不复用正在运行的 Winc，启动新进程（例如在 Winc 的终端中运行开发版本）
       -h, --help            显示帮助
-      -v, --version         显示版本号
+      -v                    显示版本号
+      --version             显示版本号和构建信息
 cmd-cli-unknown-option = 无法识别的选项「{ $flag }」
 cmd-cli-bad-link = 无法打开链接「{ $link }」：应为 winc://file/ 加绝对路径
 cmd-cli-bad-ssh = 无法打开「{ $link }」：应为 ssh://[用户@]主机[:端口]/绝对路径

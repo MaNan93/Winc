@@ -11,25 +11,35 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    # Only this upstream merge and explicit manual runs may publish.
+    # Validate this merge on push. Publish only on manual runs.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == '4a1fbbfda5bc67a243c7afb956a010c9ee580a01')
+      (github.event_name == 'workflow_dispatch' || github.event.before == 'c1eb9f4de78a75df0740c27edf7dd36759c1309f')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
+      commit: ${{ steps.version.outputs.commit }}
+      upstream: ${{ steps.version.outputs.upstream }}
+      built: ${{ steps.version.outputs.built }}
       version: ${{ steps.version.outputs.version }}
       suffix: ${{ steps.version.outputs.suffix }}
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - id: version
         run: |
           set -euo pipefail
           version=$(tr -d '\r\n' < VERSION)
           [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          suffix="m.$(TZ=Asia/Shanghai date +%Y%m%d).${GITHUB_RUN_NUMBER}"
+          export TZ=Asia/Shanghai
+          now=$(date +%s)
+          suffix="m.$(date -d "@$now" +%Y%m%d).${GITHUB_RUN_NUMBER}"
+          upstream=$(git merge-base "$GITHUB_SHA" refs/remotes/origin/dev)
+          echo "commit=${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "upstream=${upstream:0:8}" >> "$GITHUB_OUTPUT"
+          echo "built=$(date -d "@$now" '+%Y-%m-%d %H:%M:%S CST')" >> "$GITHUB_OUTPUT"
           echo "version=${version}${suffix}" >> "$GITHUB_OUTPUT"
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
           bash .github/scripts/fork-notes.sh "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -45,6 +55,10 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     env:
+      WINC_FORK_VERSION: ${{ needs.prepare.outputs.version }}
+      WINC_FORK_COMMIT: ${{ needs.prepare.outputs.commit }}
+      WINC_FORK_UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      WINC_FORK_BUILT: ${{ needs.prepare.outputs.built }}
       TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v6
@@ -82,7 +96,7 @@ jobs:
       - name: Package and smoke test on EL8
         run: |
           source release/linux/baseline.env
-          docker run --rm -v "$PWD:$PWD" -w "$PWD" -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" \
+          docker run --rm -e WINC_FORK_VERSION -e WINC_FORK_COMMIT -e WINC_FORK_UPSTREAM -e WINC_FORK_BUILT -v "$PWD:$PWD" -w "$PWD" -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" \
             -v "$(command -v node):/usr/local/bin/node:ro" "$BASELINE_IMAGE_x86_64" bash -euc '
               export PATH=/root/.cargo/bin:/usr/local/bin:$PATH
               dnf install -y desktop-file-utils squashfs-tools fontconfig libxkbcommon libxkbcommon-x11 libX11 libXcursor libXi libXrandr libwayland-client libwayland-cursor file
@@ -101,6 +115,10 @@ jobs:
     if: always() && !cancelled() && needs.prepare.result == 'success'
     runs-on: windows-2025
     env:
+      WINC_FORK_VERSION: ${{ needs.prepare.outputs.version }}
+      WINC_FORK_COMMIT: ${{ needs.prepare.outputs.commit }}
+      WINC_FORK_UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      WINC_FORK_BUILT: ${{ needs.prepare.outputs.built }}
       TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v6
@@ -131,6 +149,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --locked --target $env:TARGET -p winc -p winc-pty
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = "target/$env:TARGET/release/winc.exe"
+          if ((& $exe -v | Out-String).Trim() -cne $env:WINC_FORK_VERSION) { throw 'Incorrect short version' }
+          $expected = @(
+            "Winc $env:WINC_FORK_VERSION"
+            "Commit:    $env:WINC_FORK_COMMIT"
+            "Upstream:  $env:WINC_FORK_UPSTREAM"
+            "Built:     $env:WINC_FORK_BUILT"
+            "Platform:  windows-x64"
+          )
+          if ((& $exe --version) -join "`n" -cne ($expected -join "`n")) { throw 'Incorrect build details' }
           cargo xtask icons "target/$env:TARGET/release/bundle/icons"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
@@ -143,6 +171,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
+    if: github.event_name == 'workflow_dispatch'
     needs: [prepare, linux, windows, vim-tests]
     runs-on: ubuntu-latest
     permissions:
