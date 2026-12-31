@@ -14,7 +14,7 @@ jobs:
     # Validate this merge on push. Publish only on manual runs.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == '83050ba4f11d2b5256347d98c7f798cc16f1021a')
+      (github.event_name == 'workflow_dispatch' || github.event.before == 'b1cb774fd65cbde54ed3ce20355c3ee7dd6662c6')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
@@ -158,7 +158,8 @@ jobs:
             "Built:     $env:WINC_FORK_BUILT"
             "Platform:  windows-x64"
           )
-          if ((& $exe --version) -join "`n" -cne ($expected -join "`n")) { throw 'Incorrect build details' }
+          $actual = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -or $actual.Replace("`r", "") -cne ($expected -join "`n")) { throw "Incorrect build details: $actual" }
           cargo xtask icons "target/$env:TARGET/release/bundle/icons"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
