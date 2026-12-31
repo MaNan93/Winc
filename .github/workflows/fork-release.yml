@@ -14,7 +14,7 @@ jobs:
     # Validate this merge on push. Publish only on manual runs.
     if: >-
       github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.before == 'c1eb9f4de78a75df0740c27edf7dd36759c1309f')
+      (github.event_name == 'workflow_dispatch' || github.event.before == '83050ba4f11d2b5256347d98c7f798cc16f1021a')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}

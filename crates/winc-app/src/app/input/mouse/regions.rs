@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::diff::SelectUnit;
 use crate::app::editor::definition::PlacesKind;
+use winc_core::movement;
 use winc_layout::PanelButton;
 use winit::keyboard::ModifiersState;
 
